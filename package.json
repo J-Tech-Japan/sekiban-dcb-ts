@@ -141,6 +141,7 @@
     "test:sekiban:live-cross": "npm run build:packages && node scripts/g33-live-cross.mjs --self-test && node scripts/g33-live-cross.mjs --check",
     "test:provider:composition": "node scripts/g34-provider-composition.mjs --check",
     "test:remote:topology": "node scripts/g155-remote-topology-reconcile.mjs --self-test",
+    "test:remote:topology:live": "node scripts/g159-remote-topology-live.mjs --self-test",
     "test:deploy:composition": "node scripts/g100-deploy-gate.mjs --check",
     "test:shard:rotation": "node scripts/g101-shard-rotation.mjs --check",
     "test:sample:registry-consumer": "node scripts/g102-registry-consumer.mjs --check",

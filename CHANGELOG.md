@@ -39,6 +39,14 @@
   envelope and each row's queue must equal the local mapping's producer queue.
   The consumer snapshots are unchanged. It never contacts Cloudflare and refuses
   a live fetch; a green result proves the snapshot, not the account.
+- A separate live, read-only check
+  (`node scripts/g159-remote-topology-live.mjs --live`, operator-run with a
+  read-only token) fetches the account's queue list, both queues' consumers and
+  the producer Worker's settings, checks that each list is complete, reduces
+  them to the existing snapshot forms and applies the same comparison;
+  `npm run test:remote:topology:live` is its self-test with an injected
+  transport. The offline check's live-fetch refusal now names the separate
+  command.
 
 ### @sekiban/dcb-runtime
 
