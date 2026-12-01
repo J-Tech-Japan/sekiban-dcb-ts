@@ -36,7 +36,7 @@ export const PRODUCER_EDGE_KIND = "producer-binding";
 export const IDENTITY_ALIASES = Object.freeze(["script", "worker", "name"]);
 export const LIVE_FETCH_FLAG = "--fetch-live";
 export const LIVE_FETCH_REFUSAL =
-  "--fetch-live is refused: no network request was attempted and live remote reconciliation remains open.";
+  "--fetch-live is refused: no network request was attempted; live reconciliation is a separate command: node scripts/g159-remote-topology-live.mjs --live";
 
 export const REASONS = Object.freeze({
   USAGE: "usage",
@@ -75,7 +75,7 @@ function fail(code, path) {
   throw error;
 }
 
-function isDiagnostic(error) {
+export function isDiagnostic(error) {
   return error instanceof RemoteTopologyDiagnostic || error instanceof CompositionDiagnostic;
 }
 
@@ -125,7 +125,7 @@ function checkArgv(argv) {
   fail("USAGE", "argv");
 }
 
-function loadComposition(deps) {
+export function loadComposition(deps) {
   const manifest = deps.loadManifest();
   const mapping = deps.loadMapping();
   deps.validateManifest(manifest, mapping);

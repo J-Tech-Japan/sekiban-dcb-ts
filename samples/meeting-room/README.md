@@ -196,3 +196,31 @@ Cloudflare-only profile) generated accessors before any deploy continuation; it
 does not query live Cloudflare or Azure state or create resources. A green
 check proves the checked-in tree only, not remote state, deploy-time overrides,
 applied Postgres schema migrations, or Cosmos account and container state.
+
+### Live Queue topology proof
+
+`npm run test:remote:topology:live` is a self-test with an injected
+transport; it never contacts Cloudflare. The live check is a separate
+operator command:
+
+1. Create a read-only API token with Account › Queues:Read and Account ›
+   Workers Scripts:Read.
+2. `export CLOUDFLARE_API_TOKEN=… CLOUDFLARE_ACCOUNT_ID=…`
+3. Run `node scripts/g159-remote-topology-live.mjs --live` while the Worker
+   has a single active version (a gradual deployment can report the bindings
+   of only one version).
+4. On exit 0 the three stdout lines are safe to paste as evidence: the
+   consumer bundle result, the producer result, and a `"mode": "live"` line
+   naming what was proved. They contain no token, account id or API body.
+5. On exit 1 the single stderr line is safe to paste. A `live-shape` or
+   `live-pagination` reason means the API response did not have the
+   expected shape or was incomplete; a `status-…`, `live-network` or
+   `live-api-error` reason means token scope or connectivity; a queue-absent
+   or reconcile reason means the account differs from the profile, or the
+   response shape differs from the documented one.
+6. `unset CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID` afterwards.
+
+The live check reads the account's queue list, the consumers of the work
+queue and the dead-letter queue, and the settings of the profile's producer
+Worker only, reduces them to the snapshot forms above, and applies the same
+comparison. It follows no redirect and changes nothing in the account.
