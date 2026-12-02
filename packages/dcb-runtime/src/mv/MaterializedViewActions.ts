@@ -1,9 +1,10 @@
 /**
  * Authenticated materialized-view actions.
  *
- * Seven operator routes under `/operator/materialized-views` map one request
+ * Eight operator routes under `/operator/materialized-views` map one request
  * to one existing catch-up runtime operation (build/follow/rebuild/promote/
- * break-glass force-reverse) or to a read of existing status/wait facts. The module is provider neutral at
+ * break-glass force-reverse), to a read of existing status/wait facts, or to
+ * the Workers-honest request-deactivation no-op. The module is provider neutral at
  * import time: each worker composition supplies lazy source, target, and
  * request-identity factories, and none of them is invoked before the
  * operator bearer has been accepted.
@@ -46,7 +47,8 @@ export type MaterializedViewActionName =
   | "switch"
   | "force-reverse"
   | "status"
-  | "received";
+  | "received"
+  | "request-deactivation";
 
 const ACTION_METHODS: Readonly<Record<MaterializedViewActionName, "GET" | "POST">> = Object.freeze({
   "ensure-started": "POST",
@@ -56,6 +58,7 @@ const ACTION_METHODS: Readonly<Record<MaterializedViewActionName, "GET" | "POST"
   "force-reverse": "POST",
   status: "GET",
   received: "GET",
+  "request-deactivation": "POST",
 });
 
 /**
@@ -169,7 +172,8 @@ type ParsedInput =
     readonly expectedActiveGeneration: number;
     readonly reason: string;
   }
-  | { readonly action: "received"; readonly sortableUniqueId: string };
+  | { readonly action: "received"; readonly sortableUniqueId: string }
+  | { readonly action: "request-deactivation" };
 
 class InvalidActionRequest extends Error {}
 
@@ -243,6 +247,8 @@ export async function handleMaterializedViewAction(
         return await statusResponse(source, target, serviceId, materializer, nowMs);
       case "received":
         return await receivedResponse(source as MaterializedViewActionSource & WaitForTargetSourcePort, target, serviceId, materializer.id, input.sortableUniqueId);
+      case "request-deactivation":
+        return await requestDeactivationResponse(source, target, serviceId, materializer, nowMs);
       default:
         return await actionResponse(input, source, target, serviceId, materializer, nowMs);
     }
@@ -267,12 +273,12 @@ async function parseActionInput(action: MaterializedViewActionName, url: URL, re
     return { action };
   }
   const body = await readBoundedBody(request);
-  if (action === "ensure-started" || action === "refresh") {
+  if (action === "ensure-started" || action === "refresh" || action === "request-deactivation") {
     if (body.length > 0) {
       const value = parseObject(body);
       if (Object.keys(value).length !== 0) throw new InvalidActionRequest();
     }
-    return { action };
+    return action === "request-deactivation" ? { action: "request-deactivation" } : { action };
   }
   if (action === "prepare") {
     if (body.length === 0) return { action, rebuildId: undefined };
@@ -369,8 +375,32 @@ async function closeSource(source: MaterializedViewActionSource): Promise<void> 
   }
 }
 
+/**
+ * Counterpart of the grain's RequestDeactivationAsync. Workers have no grain
+ * activation: every action builds a fresh runtime from D1_MV, so there is
+ * nothing in memory to drop and nothing durable to write. It reads status
+ * only; it does not cancel in-flight catch-up or stop scheduled catch-up.
+ */
+async function requestDeactivationResponse(
+  source: MaterializedViewActionSource,
+  target: D1MaterializedViewStore,
+  serviceId: string,
+  materializer: MaterializedViewRowMaterializer,
+  nowMs: number,
+): Promise<Response> {
+  let status: MaterializedViewRuntimeStatus | null;
+  try {
+    status = statusCapability(source) === undefined
+      ? null
+      : await readMaterializedViewRuntimeStatus(source, target, serviceId, materializer, nowMs);
+  } catch {
+    status = null;
+  }
+  return json(200, { result: null, status });
+}
+
 async function actionResponse(
-  input: Exclude<ParsedInput, { readonly action: "status" | "received" }>,
+  input: Exclude<ParsedInput, { readonly action: "status" | "received" | "request-deactivation" }>,
   source: MaterializedViewActionSource,
   target: D1MaterializedViewStore,
   serviceId: string,

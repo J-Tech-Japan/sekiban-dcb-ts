@@ -68,6 +68,10 @@
   runtime status. Migration `migrations/mv/0010_g152_force_reverse_audit.sql`
   is a required upgrade for every D1 materialized-view deployment;
   `D1MaterializedViewStore.initialize()` fails without it.
+- `POST /operator/materialized-views/:viewId/request-deactivation` is the
+  Workers counterpart of the grain's RequestDeactivation. It writes nothing,
+  neither cancels in-flight work nor stops scheduled catch-up, and returns
+  `{ result: null, status }`.
 
 ## @sekiban/dcb-domain 0.3.0 (matched release)
 

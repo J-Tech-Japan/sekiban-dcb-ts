@@ -125,6 +125,7 @@ service identity provider.
 | `POST /operator/materialized-views/:viewId/prepare` | empty body, `{}`, or `{ "rebuildId": "..." }` | `rebuild` once | `result.candidateGeneration`, `result.rebuildId`; serving pointer unchanged |
 | `POST /operator/materialized-views/:viewId/switch` | `{ "candidateGeneration": 1, "expectedActiveGeneration": 0 }` | `promote` with that expectation | `result` is the new active instance |
 | `POST /operator/materialized-views/:viewId/force-reverse` | `{ "retainedGeneration": 0, "expectedActiveGeneration": 1, "reason": "..." }` | break-glass reverse; see [Force reverse](#force-reverse) | `result` is the re-served active instance |
+| `POST /operator/materialized-views/:viewId/request-deactivation` | empty body or `{}` | no operation; reads status | `{ "result": null, "status" }` |
 | `GET /operator/materialized-views/:viewId/status` | none | read active instance, target facts, heartbeat | runtime status object |
 | `GET /operator/materialized-views/:viewId/received?sortableUniqueId=...` | one sortable unique id | one source and one target point read | `true` or `false` |
 
@@ -176,7 +177,9 @@ expectation race on the store's atomic promotion guard; one returns 200 and the
 other 409. The caller decides whether to retry with a new expectation.
 
 To roll back a bad switch to the retained predecessor, use
-[Force reverse](#force-reverse). Request-driven deactivation is not offered.
+[Force reverse](#force-reverse).
+[Request deactivation](#request-deactivation) exists but does not stop,
+pause, or roll back a view.
 
 ### Mounting behind composeFetch
 
@@ -257,6 +260,34 @@ candidate.
 Force reverse relies on retired generations being kept. Nothing removes them
 today. Any future cleanup of retired generations must keep a reverse-eligible
 predecessor, or must not run while force reverse is in use.
+
+## Request deactivation
+
+`POST /operator/materialized-views/:viewId/request-deactivation` is the
+counterpart of the grain's `RequestDeactivationAsync`. It takes an empty body
+or `{}` and answers `{ "result": null, "status" }`. It uses the same bearer,
+registry, and fail-closed order as the other actions, and it is mounted only
+through the same `extraPrefixes` opt-in.
+
+Workers have no grain activation, and every action already builds a fresh
+runtime from `D1_MV`. There is nothing in memory to drop, so a 200 means
+nothing changed:
+
+- It writes nothing durable: not `D1_MV`, not the event source, not the
+  heartbeat.
+- It does not cancel in-flight catch-up, and it does not stop, pause, or
+  retire the view. Scheduled catch-up and the next action continue from the
+  durable checkpoint.
+- `status` is read the same way as after the other actions, so
+  `status.catchUpInProgress` may still read `true`. A view that was never
+  started answers 200 with `status.started: false`; the route does not build
+  it. `status` is `null` when the event source has no status support or the
+  read fails.
+- A Worker cannot evict other isolates. This is not a fleet-wide stop.
+
+`POST .../deactivate` is not an alias; it returns 404. To stop serving a view,
+this is not the tool. To roll back a bad switch, use
+[Force reverse](#force-reverse).
 
 ## Materialized-view runtime status
 
