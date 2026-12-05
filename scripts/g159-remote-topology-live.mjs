@@ -267,8 +267,23 @@ async function listConsumers(deps, accountPath, token, queueId, role, total) {
   }
   if (result.length > PER_PAGE || result.length !== total) failLive("LIVE_PAGINATION", stage);
   if (hasInfo) {
-    const expected = { page: 1, per_page: PER_PAGE, total_pages: 1, total_count: result.length };
-    if (INFO_KEYS.some((key) => Object.hasOwn(info, key) && info[key] !== expected[key])) failLive("LIVE_PAGINATION", stage);
+    const empty = result.length === 0;
+    const agrees = (key) => {
+      const value = info[key];
+      switch (key) {
+        case "page":
+          return value === 1;
+        case "per_page":
+          return value === PER_PAGE;
+        case "total_count":
+          return value === result.length;
+        case "total_pages":
+          return empty ? value === 0 || value === 1 : value === 1;
+        default:
+          return true;
+      }
+    };
+    if (INFO_KEYS.some((key) => Object.hasOwn(info, key) && !agrees(key))) failLive("LIVE_PAGINATION", stage);
   }
   return result;
 }
@@ -467,7 +482,7 @@ export async function runSelfTest({ forceFailure = false } = {}) {
       },
     ],
     work: { result: [{ type: "worker", script_name: W, dead_letter_queue: D, consumer_id: C.consumerId, queue_name: Q, settings: { batch_size: 10, [C.key]: C.consumerSetting } }], result_info: { page: 1, per_page: 100, total_pages: 1, total_count: 1 } },
-    dlq: { result: [], result_info: { page: 1, per_page: 100, total_pages: 1, total_count: 0 } },
+    dlq: { result: [], result_info: { page: 1, per_page: 100, count: 0, total_pages: 0, total_count: 0 } },
     settings: {
       [W]: { result: { bindings: [validB(), { type: "d1", name: "D1", id: C.consumerId }] } },
       [C.foreignScript]: { result: { bindings: [validB()] } },
@@ -480,11 +495,14 @@ export async function runSelfTest({ forceFailure = false } = {}) {
     world.pages[index] = { result, result_info: { page: index + 1, per_page: 100, count: result.length, total_pages: 1, total_count: result.length, ...info } };
   };
   // Replaces a role's consumer rows and keeps the E1 count and the E2
-  // result_info total in agreement with the new row count.
+  // result_info total_count / total_pages in agreement with the new row count.
   const setConsumers = (world, role, rows) => {
     const body = role === "work" ? world.work : world.dlq;
     body.result = rows;
-    if (isPlainObject(body.result_info)) body.result_info.total_count = rows.length;
+    if (isPlainObject(body.result_info)) {
+      body.result_info.total_count = rows.length;
+      if (Object.hasOwn(body.result_info, "total_pages")) body.result_info.total_pages = rows.length === 0 ? 0 : 1;
+    }
     (role === "work" ? workEntry(world) : dlqEntry(world)).consumers_total_count = rows.length;
   };
   const setProducers = (world, producers) => {
@@ -672,6 +690,9 @@ export async function runSelfTest({ forceFailure = false } = {}) {
     delete w.work.result_info;
     delete w.dlq.result_info;
   }), greenRequests);
+  await expectLiveOk("green-live-dlq-total-pages-1", make((w) => {
+    w.dlq.result_info.total_pages = 1;
+  }), greenRequests);
 
   // 2. argv: no env read, no request.
   const usageRows = [
@@ -837,6 +858,9 @@ export async function runSelfTest({ forceFailure = false } = {}) {
   await expectLiveFail("e2-work-over-100", make((w) => setConsumers(w, "work", Array.from({ length: 101 }, () => declaredRow()))), "LIVE_PAGINATION", "work-queue/consumers", { requests: 2 });
   await expectLiveFail("e2-work-total-pages-2", make((w) => (w.work.result_info.total_pages = 2)), "LIVE_PAGINATION", "work-queue/consumers", { requests: 2 });
   await expectLiveFail("e2-work-total-pages-string", make((w) => (w.work.result_info.total_pages = "1")), "LIVE_SHAPE", "work-queue/consumers", { requests: 2 });
+  await expectLiveFail("e2-work-total-pages-0", make((w) => (w.work.result_info.total_pages = 0)), "LIVE_PAGINATION", "work-queue/consumers", { requests: 2 });
+  await expectLiveFail("e2-dlq-total-pages-2", make((w) => (w.dlq.result_info.total_pages = 2)), "LIVE_PAGINATION", "dlq/consumers", { requests: 3 });
+  await expectLiveFail("e2-dlq-total-pages-negative", make((w) => (w.dlq.result_info.total_pages = -1)), "LIVE_PAGINATION", "dlq/consumers", { requests: 3 });
   await expectLiveFail("e2-work-result-info-array", make((w) => (w.work.result_info = [])), "LIVE_SHAPE", "work-queue/consumers", { requests: 2 });
   await expectLiveFail("e2-work-total-count-mismatch", make((w) => (w.work.result_info.total_count = 2)), "LIVE_PAGINATION", "work-queue/consumers", { requests: 2 });
   await expectLiveFail("e2-dlq-per-page-mismatch", make((w) => (w.dlq.result_info.per_page = 20)), "LIVE_PAGINATION", "dlq/consumers", { requests: 3 });
