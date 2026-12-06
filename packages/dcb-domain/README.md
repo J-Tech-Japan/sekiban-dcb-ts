@@ -92,7 +92,7 @@ imports stay type-only.
 
 ## Typed query authoring
 
-`defineQueryView`, `defineQuery`, and `defineListQuery` are part of the released
+`defineQueryView`, `defineQuery`, and `defineListQuery` are part of the
 matched `0.3.1` release candidate (publish pending). Published `0.2.x` packages do not
 include them.
 
@@ -135,7 +135,7 @@ the code is `QUERY_DEFINITION_INVALID`, and the message is
 existing path. `RuntimeWorkerConfig.maxScanRows` sets the deployed raw scan
 bound: omission uses 1000, and a positive safe integer from 1 through 10000 is
 accepted. Executable queries run on the server through the existing raw V1
-routes. `SekibanExecutor` can call the frozen contract directly. The released
+routes. `SekibanExecutor` can call the frozen contract directly. The
 `0.3.1` candidate surface includes that release hardening.
 
 A `z.codec` is accepted when both directions are synchronous functions, even if
@@ -170,7 +170,7 @@ helpers for the `0.1.x` line:
 - No deep imports beyond `.` and `./testing` are supported.
 
 The typed query authoring surface above is part of the matched `0.3.1` release candidate
-and is available from npm. It is not available in the published `0.2.x`
+(publish pending). It is not available in the published `0.2.x`
 packages. The helpers compile
 server registrations. `SekibanExecutor.query` and `listQuery` accept the
 frozen `.contract` in this repository. Configured `queries` replace

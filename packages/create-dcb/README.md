@@ -66,7 +66,7 @@ The `0.1.4` creator publishes the keyed room tag-state read, which returns
 The `@sekiban/create-dcb` `0.2.1` release candidate generates a project that
 pins `@sekiban/dcb-core`, `@sekiban/dcb-domain`, `@sekiban/dcb-client`, and
 `@sekiban/dcb-runtime` at `0.3.1` and `@sekiban/dcb-cloudflare` at `^0.2.1`.
-Those versions are released and available from npm.
+Those versions are release candidates until the separate maintainer publish.
 
 The generated project includes `cosmos.experimental.json` as an experimental,
 read-only layout and binding descriptor. It does not activate Cosmos: the
