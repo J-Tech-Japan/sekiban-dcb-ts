@@ -161,13 +161,13 @@ To reuse short demo IDs after verify seed / conflicts:
 
 | Package | npm | Sample dependency |
 |---------|-----|-------------------|
-| `@sekiban/dcb-core` | `0.3.0` | workspace link while developing in this repo |
-| `@sekiban/dcb-domain` | `0.3.0` | via domain authoring / client |
-| `@sekiban/dcb-client` | `0.3.0` | workspace link while developing in this repo |
-| `@sekiban/dcb-runtime` | `0.3.0` | workspace link while developing in this repo |
-| `@sekiban/dcb-cloudflare` | `0.2.0` | workspace link while developing in this repo; composition helper, not the application |
+| `@sekiban/dcb-core` | `0.3.1` | workspace link while developing in this repo |
+| `@sekiban/dcb-domain` | `0.3.1` | via domain authoring / client |
+| `@sekiban/dcb-client` | `0.3.1` | workspace link while developing in this repo |
+| `@sekiban/dcb-runtime` | `0.3.1` | workspace link while developing in this repo |
+| `@sekiban/dcb-cloudflare` | `0.2.1` | workspace link while developing in this repo; composition helper, not the application |
 
-The versions above are released and available from npm.
+The versions above are release candidates until the separate maintainer publish.
 
 The sample must not copy package `src` trees. Sample-local files are domain,
 Worker composition, and UI only.

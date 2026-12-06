@@ -56,15 +56,15 @@ export default worker;
 ```
 
 `checkConfiguredBearer` is available beginning with `@sekiban/dcb-runtime` 0.2.2.
-`@sekiban/dcb-cloudflare` 0.2.0 depends on `@sekiban/dcb-runtime` 0.3.0 exactly.
-These versions are released and available from npm.
+`@sekiban/dcb-cloudflare` 0.2.1 depends on `@sekiban/dcb-runtime` 0.3.1 exactly (release candidate until the separate maintainer publish).
+These versions are release candidates until the separate maintainer publish.
 The callback returns `true` only for `authorized`. `unconfigured` is an explicit
 404, and `missing` or `invalid` is an explicit denial. The composition helper's
 `false` mapping is not the example's denial path.
 
 The declarations reference Workers types, so TypeScript consumers install `@cloudflare/workers-types`, include `"@cloudflare/workers-types"` in `compilerOptions.types`, and pass the environment type explicitly at the Worker boundary. The generated starter already does both. `requireHandlers()` bridges `createCloudflareOnlyRuntimeWorker()`'s result, whose handler members are optional in the Workers types.
 
-The generated starter pins the matched 0.3.0 set and permits `@sekiban/dcb-cloudflare` from `^0.2.0`.
+The generated starter pins the matched 0.3.1 set and permits `@sekiban/dcb-cloudflare` from `^0.2.1`.
 
 ## License
 

@@ -5,9 +5,9 @@
 Start here: [`docs/getting-started-cloudflare.md`](docs/getting-started-cloudflare.md)
 (migrate both D1s → deploy → smoke → C-0 notes).
 
-This Worker is a small consumer of the released packages available from npm
-(`@sekiban/dcb-{core,domain,client,runtime}@0.3.0`) plus
-`@sekiban/dcb-cloudflare` `0.2.0`, linked from the workspace while developing in
+This Worker is a small consumer of the matched `0.3.1` / helper `0.2.1` release
+candidates (`@sekiban/dcb-{core,domain,client,runtime}@0.3.1` plus
+`@sekiban/dcb-cloudflare` `0.2.1`), linked from the workspace while developing in
 this repository.
 The helper mounts storage beside
 a caller's own Worker; this sample is not that caller's only application.

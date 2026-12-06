@@ -1,6 +1,6 @@
 {
   "name": "@sekiban/dcb-core",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "private": false,
   "description": "Cloudflare-independent Serialized DCB definitions and domain algebra.",
   "license": "Elastic-2.0",
@@ -13,7 +13,12 @@
   "bugs": {
     "url": "https://github.com/J-Tech-Japan/sekiban-dcb-ts/issues"
   },
-  "keywords": ["sekiban", "dcb", "core", "serialized-dcb"],
+  "keywords": [
+    "sekiban",
+    "dcb",
+    "core",
+    "serialized-dcb"
+  ],
   "engines": {
     "node": ">=20"
   },
@@ -26,7 +31,11 @@
     }
   },
   "types": "./dist/index.d.ts",
-  "files": ["dist", "README.md", "LICENSE"],
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
   "publishConfig": {
     "access": "public",
     "provenance": true
@@ -34,5 +43,6 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json && esbuild src/index.ts --bundle --format=esm --platform=neutral --outfile=dist/index.js",
     "typecheck": "tsc -p tsconfig.json --noEmit"
-  }
+  },
+  "dependencies": {}
 }
