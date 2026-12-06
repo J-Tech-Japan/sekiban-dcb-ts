@@ -1,6 +1,6 @@
 {
   "name": "@sekiban/dcb-cloudflare",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": false,
   "description": "Optional Cloudflare composition helper. Mounts Sekiban storage beside the caller's own Worker. Not an application and not part of the matched set.",
   "license": "Elastic-2.0",
@@ -13,7 +13,12 @@
   "bugs": {
     "url": "https://github.com/J-Tech-Japan/sekiban-dcb-ts/issues"
   },
-  "keywords": ["sekiban", "dcb", "cloudflare", "compose"],
+  "keywords": [
+    "sekiban",
+    "dcb",
+    "cloudflare",
+    "compose"
+  ],
   "engines": {
     "node": ">=20"
   },
@@ -29,13 +34,17 @@
     }
   },
   "types": "./dist/index.d.ts",
-  "files": ["dist", "README.md", "LICENSE"],
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
   "publishConfig": {
     "access": "public",
     "provenance": true
   },
   "dependencies": {
-    "@sekiban/dcb-runtime": "0.3.0"
+    "@sekiban/dcb-runtime": "0.3.1"
   },
   "peerDependencies": {
     "@cloudflare/workers-types": "^5.20260820.1"

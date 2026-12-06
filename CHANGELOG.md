@@ -2,7 +2,80 @@
 
 ## Unreleased
 
+## @sekiban/dcb-domain 0.3.1 (matched release)
+
+These package versions are release candidates until the separate maintainer
+publish. They are not yet claimed available from npm by this prepare change.
+
+### @sekiban/dcb-core 0.3.1
+
+- Matched-set republish with no intended public API change.
+
+### @sekiban/dcb-domain 0.3.1
+
+- Matched-set republish with no intended public API change. Pins
+  `@sekiban/dcb-core` to the exact matched `0.3.1` release.
+
+### @sekiban/dcb-client 0.3.1
+
+- Matched-set republish with no intended public API change. Pins
+  `@sekiban/dcb-core` and `@sekiban/dcb-domain` to the exact matched `0.3.1`
+  release.
+
+### @sekiban/dcb-runtime 0.3.1
+
+- The Tag Durable Object no longer arms its alarm from pending outbox
+  obligations when `AUTO_DRAIN_OUTBOX` is not exactly `"true"`. Previously a
+  deploy without auto-drain (for example a Worker with no `DOWNSTREAM_QUEUE`)
+  re-fired the alarm immediately and forever after a commit (#343). Obligations
+  are still written, stay `pending`, and remain visible to the obligation scan
+  and `/outbox/pending`; reservation expiry and source-partition registration
+  retries still schedule. After upgrade, an already-spinning object stops
+  re-firing on obligations at its next alarm; if it has no pending reservation
+  or registration retry, it goes idle (otherwise its alarm moves to the
+  earliest of those dues). With auto-drain on, nothing changes.
+- Materialized views record a passive projection-status heartbeat after
+  catch-up. `POST /api/sekiban/serialized/projection-status` returns the
+  version-1 status sample from the event-source registry.
+- Failed best-effort reservation cancellations now emit a bounded production
+  warning; commit responses and cleanup semantics are unchanged.
+- Both worker compositions accept a `materializedViewActions` registry and
+  serve six bearer-protected `/operator/materialized-views/:viewId/*` routes:
+  ensure-started, refresh, prepare, switch (with an expected active
+  generation), runtime status, and a one-shot received check. A follow now
+  refuses a generation built with a different definition version; after a
+  version bump, prepare the new generation and switch promptly.
+- `POST /operator/materialized-views/:viewId/force-reverse` re-serves a
+  retired predecessor generation behind an expected active generation, with a
+  required operator reason. It is reverse-only, refuses generations with
+  ordering-quarantine history, and records a `forced` switch audit shown in
+  runtime status. Migration `migrations/mv/0010_g152_force_reverse_audit.sql`
+  is a required upgrade for every D1 materialized-view deployment;
+  `D1MaterializedViewStore.initialize()` fails without it.
+- `POST /operator/materialized-views/:viewId/request-deactivation` is the
+  Workers counterpart of the grain's RequestDeactivation. It writes nothing,
+  neither cancels in-flight work nor stops scheduled catch-up, and returns
+  `{ result: null, status }`.
+- Pins `@sekiban/dcb-core` to the exact matched `0.3.1` release.
+
+### @sekiban/dcb-cloudflare 0.2.1
+
+- When serialized forwarding is on, composition also forwards
+  `/api/sekiban/serialized/projection-status`.
+- Depends on `@sekiban/dcb-runtime` `0.3.1` exactly.
+
+### @sekiban/create-dcb 0.2.1
+
+- Generated starters pin the matched set at `0.3.1` and permit
+  `@sekiban/dcb-cloudflare` from `^0.2.1`.
+- The template ships the G150 projection-status D1 migration and the G152 MV
+  force-reverse audit migration. Existing projects must copy or merge those
+  files and apply them; re-running the creator does not update an existing
+  project in place.
+- The offline deploy check recognizes the projection-status serialized route.
+
 ### Repository
+
 
 - The meeting-room Postgres / Hyperdrive sample has its own offline
   provider-composition profile, `meeting-room-postgres`, checked by
@@ -48,41 +121,28 @@
   transport. The offline check's live-fetch refusal now names the separate
   command.
 
-### @sekiban/dcb-runtime
+### Migration from matched 0.3.0 and helper/creator 0.2.0
 
-- The Tag Durable Object no longer arms its alarm from pending outbox
-  obligations when `AUTO_DRAIN_OUTBOX` is not exactly `"true"`. Previously a
-  deploy without auto-drain (for example a Worker with no `DOWNSTREAM_QUEUE`)
-  re-fired the alarm immediately and forever after a commit (#343). Obligations
-  are still written, stay `pending`, and remain visible to the obligation scan
-  and `/outbox/pending`; reservation expiry and source-partition registration
-  retries still schedule. After upgrade, an already-spinning object stops
-  re-firing on obligations at its next alarm; if it has no pending reservation
-  or registration retry, it goes idle (otherwise its alarm moves to the
-  earliest of those dues). With auto-drain on, nothing changes.
-
-- Materialized views record a passive projection-status heartbeat after
-  catch-up. `POST /api/sekiban/serialized/projection-status` returns the
-  version-1 status sample from the event-source registry.
-- Failed best-effort reservation cancellations now emit a bounded production
-  warning; commit responses and cleanup semantics are unchanged.
-- Both worker compositions accept a `materializedViewActions` registry and
-  serve six bearer-protected `/operator/materialized-views/:viewId/*` routes:
-  ensure-started, refresh, prepare, switch (with an expected active
-  generation), runtime status, and a one-shot received check. A follow now
-  refuses a generation built with a different definition version; after a
-  version bump, prepare the new generation and switch promptly.
-- `POST /operator/materialized-views/:viewId/force-reverse` re-serves a
-  retired predecessor generation behind an expected active generation, with a
-  required operator reason. It is reverse-only, refuses generations with
-  ordering-quarantine history, and records a `forced` switch audit shown in
-  runtime status. Migration `migrations/mv/0010_g152_force_reverse_audit.sql`
-  is a required upgrade for every D1 materialized-view deployment;
-  `D1MaterializedViewStore.initialize()` fails without it.
-- `POST /operator/materialized-views/:viewId/request-deactivation` is the
-  Workers counterpart of the grain's RequestDeactivation. It writes nothing,
-  neither cancels in-flight work nor stops scheduled catch-up, and returns
-  `{ result: null, status }`.
+- **Tag DO / #343:** after upgrade, when `AUTO_DRAIN_OUTBOX` is not exactly
+  `"true"`, pending obligations no longer arm the alarm. An already-spinning
+  object stops obligation re-fires at its next alarm and goes idle if it has no
+  pending reservation or registration retry. Obligations stay `pending` and
+  scannable. Drain-on is unchanged.
+- **Projection-status (G150):** apply the provider's G150 projection-status
+  migration (`migrations/d1/0004_g150_projection_statuses.sql`,
+  `migrations/d1/g32/0022_g150_projection_statuses.sql`, or
+  `migrations/postgres/0001_g150_projection_statuses.sql` as applicable)
+  **before** serving `POST /api/sekiban/serialized/projection-status`. Runtime
+  does not create the table; without it heartbeats fail silently and the status
+  route fails.
+- **D1 MV (G152):** apply `migrations/mv/0010_g152_force_reverse_audit.sql`
+  before upgrading **every** existing D1 materialized-view deployment.
+  `D1MaterializedViewStore.initialize()` fails without it (not limited to
+  force-reverse callers).
+- **Helper / creator:** bump compositions that forward serialized routes to
+  helper `0.2.1`. Existing starters must copy or merge the new template
+  migrations and apply them; re-running the creator does not update an existing
+  project in place.
 
 ## @sekiban/dcb-domain 0.3.0 (matched release)
 
