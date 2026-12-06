@@ -50,6 +50,17 @@
 
 ### @sekiban/dcb-runtime
 
+- The Tag Durable Object no longer arms its alarm from pending outbox
+  obligations when `AUTO_DRAIN_OUTBOX` is not exactly `"true"`. Previously a
+  deploy without auto-drain (for example a Worker with no `DOWNSTREAM_QUEUE`)
+  re-fired the alarm immediately and forever after a commit (#343). Obligations
+  are still written, stay `pending`, and remain visible to the obligation scan
+  and `/outbox/pending`; reservation expiry and source-partition registration
+  retries still schedule. After upgrade, an already-spinning object stops
+  re-firing on obligations at its next alarm; if it has no pending reservation
+  or registration retry, it goes idle (otherwise its alarm moves to the
+  earliest of those dues). With auto-drain on, nothing changes.
+
 - Materialized views record a passive projection-status heartbeat after
   catch-up. `POST /api/sekiban/serialized/projection-status` returns the
   version-1 status sample from the event-source registry.

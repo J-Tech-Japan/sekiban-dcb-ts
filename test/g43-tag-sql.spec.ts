@@ -70,16 +70,19 @@ async function appendWithinTagActor(value: Scope, suffix: string): Promise<numbe
   };
   return runInDurableObject(tagStub(value), async (instance) => {
     const runtime = instance as unknown as {
-      env: { AUTO_DRAIN_OUTBOX?: string };
+      env: { DOWNSTREAM_QUEUE?: Queue<DownstreamOutboxMessage> };
       append(tag: string, body: unknown, serviceId: string | null): Promise<Response>;
     };
-    const originalAutoDrain = runtime.env.AUTO_DRAIN_OUTBOX;
-    runtime.env.AUTO_DRAIN_OUTBOX = "false";
+    // SDT-G162: keep AUTO_DRAIN_OUTBOX as found so write() still re-arms on
+    // the inserted obligation; scope the transport off instead so the inner
+    // append cannot start response-after delivery (the pool binds no doorbell).
+    const originalQueue = runtime.env.DOWNSTREAM_QUEUE;
+    runtime.env.DOWNSTREAM_QUEUE = undefined;
     try {
       const response = await runtime.append(value.tag, body, value.serviceId);
       return response.status;
     } finally {
-      runtime.env.AUTO_DRAIN_OUTBOX = originalAutoDrain;
+      runtime.env.DOWNSTREAM_QUEUE = originalQueue;
     }
   });
 }
@@ -125,6 +128,98 @@ async function acquireReservation(value: Scope, suffix: string, expectedHead: st
   });
   expect(response.status).toBe(201);
   return (await response.json<{ reservation: { token: string } }>()).reservation;
+}
+
+/**
+ * SDT-G162: flips only AUTO_DRAIN_OUTBOX (deleting the key for `undefined`)
+ * around `fn` and restores it in `finally`, like `replaceQueue`. Callers wrap
+ * only a same-turn rearm + getAlarm read; append, reservation, fixture SQL and
+ * runAlarm stay outside at the pool default "false", because the pool binds a
+ * real DOWNSTREAM_QUEUE producer and consumer.
+ */
+async function withAutoDrain<T>(value: Scope, mode: string | undefined, fn: () => Promise<T>): Promise<T> {
+  let hadKey = false;
+  let original: string | undefined;
+  await runInDurableObject(tagStub(value), (instance) => {
+    const runtime = instance as unknown as { env: { AUTO_DRAIN_OUTBOX?: string } };
+    hadKey = Object.prototype.hasOwnProperty.call(runtime.env, "AUTO_DRAIN_OUTBOX");
+    original = runtime.env.AUTO_DRAIN_OUTBOX;
+    if (mode === undefined) delete runtime.env.AUTO_DRAIN_OUTBOX;
+    else runtime.env.AUTO_DRAIN_OUTBOX = mode;
+  });
+  try {
+    return await fn();
+  } finally {
+    await runInDurableObject(tagStub(value), (instance) => {
+      const runtime = instance as unknown as { env: { AUTO_DRAIN_OUTBOX?: string } };
+      if (hadKey) runtime.env.AUTO_DRAIN_OUTBOX = original;
+      else delete runtime.env.AUTO_DRAIN_OUTBOX;
+    });
+  }
+}
+
+interface ObligationState {
+  readonly status: string;
+  readonly attemptCount: number;
+  readonly nextAttemptAt: number;
+}
+
+async function obligationStates(value: Scope): Promise<ObligationState[]> {
+  return runInDurableObject(tagStub(value), (_instance, state) => state.storage.sql.exec<{
+    [key: string]: SqlStorageValue;
+    status: string;
+    attempt_count: number;
+    next_attempt_at: number;
+  }>("SELECT status, attempt_count, next_attempt_at FROM tag_outbox_obligation ORDER BY obligation_sequence")
+    .toArray()
+    .map((row) => ({ status: row.status, attemptCount: row.attempt_count, nextAttemptAt: row.next_attempt_at })));
+}
+
+/**
+ * SDT-G162 watermark settle barrier (design §E). If the append registered a
+ * source partition (G44 global-array D1 schema present), the response-after
+ * watermark is scheduled: poll D1 (max 50 turns) until it covers the append's
+ * obligation sequence, then one more same-DO turn so the local registration
+ * txn has committed. Otherwise (unconfigured: no registration row) no watermark
+ * is scheduled and the barrier is a single same-DO turn. Timeout fails.
+ */
+async function settleWatermark(value: Scope): Promise<"unconfigured" | "watermark"> {
+  const local = await runInDurableObject(tagStub(value), (_instance, state) => ({
+    registrations: state.storage.sql.exec<SqlCount>(
+      "SELECT COUNT(*) AS count FROM tag_source_partition_registration WHERE service_id = ? AND partition_tag = ?",
+      value.serviceId,
+      value.tag,
+    ).one().count,
+    sequence: state.storage.sql.exec<{ [key: string]: SqlStorageValue; sequence: number | null }>(
+      "SELECT MAX(obligation_sequence) AS sequence FROM tag_outbox_obligation",
+    ).one().sequence,
+  }));
+  if (local.registrations === 0) return "unconfigured";
+  const database = (env as unknown as { readonly D1: D1Database }).D1;
+  for (let iteration = 0; iteration < 50; iteration += 1) {
+    const row = await database.prepare(
+      "SELECT last_obligation_sequence FROM serialized_dcb_source_partitions WHERE service_id = ? AND partition_tag = ?",
+    ).bind(value.serviceId, value.tag).first<{ last_obligation_sequence: number }>();
+    if (row !== null && local.sequence !== null && row.last_obligation_sequence >= local.sequence) {
+      await runInDurableObject(tagStub(value), () => undefined);
+      return "watermark";
+    }
+    await runInDurableObject(tagStub(value), () => undefined);
+    await new Promise<void>((resolve) => setTimeout(resolve, 10));
+  }
+  throw new Error("SDT-G162 watermark settle barrier timed out after 50 iterations");
+}
+
+/** SDT-G162 fixture isolation: the obligation is the only due candidate. */
+async function isolateObligationDue(value: Scope): Promise<void> {
+  await runInDurableObject(tagStub(value), (_instance, state) => {
+    const sql = state.storage.sql;
+    expect(sql.exec<SqlCount>("SELECT COUNT(*) AS count FROM tag_reservation").one().count, "G162 no reservation").toBe(0);
+    sql.exec("UPDATE tag_source_partition_registration SET status = 'registered', next_attempt_at = NULL, attempt_count = 0");
+    expect(sql.exec<SqlCount>(
+      "SELECT COUNT(*) AS count FROM tag_source_partition_registration WHERE status = 'pending'",
+    ).one().count, "G162 no pending registration").toBe(0);
+  });
 }
 
 async function replaceQueue(
@@ -411,8 +506,10 @@ describe("SDT-G43 normalized Tag SQLite authority", () => {
         state.storage.sql.exec("UPDATE tag_outbox_obligation SET next_attempt_at = ?", base + item.obligationOffset);
         state.storage.sql.exec("UPDATE tag_reservation SET expires_at = ?, alarm_due_at = ?", base + item.reservationOffset, base + item.reservationOffset);
       });
-      await rearmScheduler(value);
-      expect(await configuredAlarm(value), item.expected).toBe(base + Math.min(item.obligationOffset, item.reservationOffset));
+      // SDT-G162: obligation-driven scheduling is a drain-on claim. Only the
+      // same-turn rearm + alarm read runs with AUTO_DRAIN_OUTBOX="true".
+      const rearmedAt = await withAutoDrain(value, "true", () => rearmScheduler(value));
+      expect(rearmedAt, item.expected).toBe(base + Math.min(item.obligationOffset, item.reservationOffset));
     }
   });
 
@@ -425,19 +522,35 @@ describe("SDT-G43 normalized Tag SQLite authority", () => {
         inserted = true;
         // This fixture isolates the alarm's in-flight source selection. It
         // invokes the exact append handler seam inside the same Tag actor with
-        // auto-drain scoped off. A second SELF.fetch would independently
+        // transport scoped off. A second SELF.fetch would independently
         // schedule response-after delivery and could acknowledge insert-2
         // before the outer alarm scans its source rows.
         expect(await appendWithinTagActor(value, "insert-2")).toBe(201);
         // The handler seam returns after the append transaction commits; use a
         // same-DO storage read as the explicit durable completion barrier
         // before the outer alarm resumes its source scan.
-        await runInDurableObject(tagStub(value), (_instance, state) => {
+        // write() re-arms to the new obligation's next_attempt_at (≈ now). On
+        // the fixed runtime that is the first past-due after an idle DO, so
+        // Miniflare can dispatch a real alarm before the outer same-turn
+        // getAlarm read and briefly report null (#343 / G162). Pin the new
+        // row to a future due and rearm while AUTO_DRAIN is still on: the
+        // retention claim holds, and the next handler remains reachable.
+        await runInDurableObject(tagStub(value), async (instance, state) => {
           const durable = state.storage.sql.exec<SqlCount>(
             "SELECT COUNT(*) AS count FROM tag_event WHERE event_id = ?",
             candidate(value, "insert-2").eventId,
           ).one();
           expect(durable.count).toBe(1);
+          const future = Date.now() + 60_000;
+          state.storage.sql.exec(
+            "UPDATE tag_outbox_obligation SET next_attempt_at = ? WHERE event_id = ?",
+            future,
+            candidate(value, "insert-2").eventId,
+          );
+          await state.storage.transaction(async (txn) => {
+            await (instance as unknown as SchedulerSeam).rearmScheduler(txn);
+          });
+          expect(await state.storage.getAlarm()).toBe(future);
         });
         return;
       }
@@ -489,7 +602,9 @@ describe("SDT-G43 normalized Tag SQLite authority", () => {
       // actor recovery must therefore recompute the single source schedule
       // before a later handler can run.  The obligation itself remains in
       // source storage across both sides of the re-arm fault boundary.
-      const rearmedAt = await rearmScheduler(value);
+      // SDT-G162: an obligation-only due arms the alarm only with drain on;
+      // wrap just this recovery rearm (no append or alarm body in the window).
+      const rearmedAt = await withAutoDrain(value, "true", () => rearmScheduler(value));
       expect(rearmedAt).not.toBeNull();
       await runInDurableObject(tagStub(value), (instance) =>
         (instance as unknown as SchedulerSeam).runAlarm());
@@ -635,5 +750,116 @@ describe("SDT-G43 normalized Tag SQLite authority", () => {
     expect(snapshot.rowsWritten).toBeGreaterThan(0);
     expect(snapshot.rowsRead).toBeGreaterThan(0);
     expect(snapshot.cursors.every((cursor) => cursor.rowsRead >= 0 && cursor.rowsWritten >= 0)).toBe(true);
+  });
+});
+
+describe("SDT-G162 Tag alarm idles when auto-drain is off (#343)", () => {
+  // Drain-off twin of E2 without the same-turn read:
+  // "AC6: a due alarm leaves the source obligation enumerable when automatic
+  // delivery is disabled" above.
+
+  it("E1: drain off, rearmScheduler ignores pending obligations for every non-\"true\" mode", async () => {
+    for (const mode of [undefined, "false", "TRUE", "1"] as const) {
+      const value = scope();
+      expect((await append(value, `e1-${String(mode)}`)).status).toBe(201);
+      await settleWatermark(value);
+      await isolateObligationDue(value);
+      await makeRetryDue(value);
+      const before = await scanSource(value, Date.now()) as { findings: Array<{ status: string; attemptCount: number }> };
+      expect(before.findings).toHaveLength(1);
+      const rearmedAt = await withAutoDrain(value, mode, () => rearmScheduler(value));
+      expect(rearmedAt, `mode ${String(mode)}`).toBeNull();
+      const after = await scanSource(value, Date.now()) as typeof before;
+      expect(after.findings).toEqual([expect.objectContaining({
+        status: "pending",
+        attemptCount: before.findings[0]!.attemptCount,
+      })]);
+    }
+  });
+
+  it("E2: drain off, a due alarm does not re-arm on the obligation and stops firing", async () => {
+    const value = scope();
+    expect((await append(value, "e2")).status).toBe(201);
+    await settleWatermark(value);
+    await isolateObligationDue(value);
+    await makeRetryDue(value);
+    const before = await obligationStates(value);
+    expect(before).toEqual([expect.objectContaining({ status: "pending", nextAttemptAt: 1 })]);
+    const alarmRun = await runInDurableObject(tagStub(value), async (instance, state) => ({
+      result: await (instance as unknown as SchedulerSeam).runAlarm(),
+      alarm: await state.storage.getAlarm(),
+    }));
+    expect(alarmRun.result).toBeDefined();
+    expect(alarmRun.alarm).toBeNull();
+    for (let iteration = 0; iteration < 3; iteration += 1) {
+      expect(await runDurableObjectAlarm(tagStub(value)), `iteration ${iteration}`).toBe(false);
+    }
+    expect(await obligationStates(value)).toEqual(before);
+    await expect(scanSource(value, Date.now())).resolves.toMatchObject({
+      pendingCount: 1,
+      findings: [expect.objectContaining({ eventId: candidate(value, "e2").eventId, status: "pending" })],
+    });
+  });
+
+  it("E3: drain on, a pending obligation still drives the alarm", async () => {
+    const value = scope();
+    expect((await append(value, "e3")).status).toBe(201);
+    await settleWatermark(value);
+    await isolateObligationDue(value);
+    const base = Date.now() + 60_000;
+    await runInDurableObject(tagStub(value), (_instance, state) => {
+      state.storage.sql.exec("UPDATE tag_outbox_obligation SET next_attempt_at = ? WHERE status = 'pending'", base);
+    });
+    expect(await withAutoDrain(value, "true", () => rearmScheduler(value))).toBe(base);
+  });
+
+  it("E5: drain off, reservation expiry still schedules while the obligation is excluded", async () => {
+    const value = scope();
+    expect((await append(value, "e5-reservation")).status).toBe(201);
+    await settleWatermark(value);
+    await acquireReservation(value, "e5-reservation", candidate(value, "e5-reservation").suid);
+    const base = Date.now() + 60_000;
+    await runInDurableObject(tagStub(value), (_instance, state) => {
+      const sql = state.storage.sql;
+      sql.exec("UPDATE tag_source_partition_registration SET status = 'registered', next_attempt_at = NULL, attempt_count = 0");
+      expect(sql.exec<SqlCount>(
+        "SELECT COUNT(*) AS count FROM tag_source_partition_registration WHERE status = 'pending'",
+      ).one().count, "G162 no pending registration").toBe(0);
+      expect(sql.exec<SqlCount>("SELECT COUNT(*) AS count FROM tag_reservation").one().count, "G162 one reservation").toBe(1);
+      sql.exec("UPDATE tag_reservation SET expires_at = ?, alarm_due_at = ?", base, base);
+      sql.exec("UPDATE tag_outbox_obligation SET next_attempt_at = 1 WHERE status = 'pending'");
+    });
+    expect(await rearmScheduler(value)).toBe(base);
+    await expect(scanSource(value, Date.now())).resolves.toMatchObject({
+      pendingCount: 1,
+      findings: [expect.objectContaining({ eventId: candidate(value, "e5-reservation").eventId, status: "pending" })],
+    });
+  });
+
+  it("E5: drain off, a pending source-partition registration retry still schedules while the obligation is excluded", async () => {
+    const value = scope();
+    expect((await append(value, "e5-registration")).status).toBe(201);
+    await settleWatermark(value);
+    const base = Date.now() + 60_000;
+    await runInDurableObject(tagStub(value), (_instance, state) => {
+      const sql = state.storage.sql;
+      expect(sql.exec<SqlCount>("SELECT COUNT(*) AS count FROM tag_reservation").one().count, "G162 no reservation").toBe(0);
+      sql.exec(`
+        INSERT INTO tag_source_partition_registration
+          (service_id, partition_tag, last_obligation_sequence, status, next_attempt_at, attempt_count, last_error)
+        VALUES (?, ?, 0, 'pending', ?, 1, NULL)
+        ON CONFLICT (service_id, partition_tag) DO UPDATE
+          SET status = 'pending', next_attempt_at = excluded.next_attempt_at
+      `, value.serviceId, value.tag, base);
+      expect(sql.exec<SqlCount>(
+        "SELECT COUNT(*) AS count FROM tag_source_partition_registration WHERE status = 'pending'",
+      ).one().count, "G162 exactly one pending registration").toBe(1);
+      sql.exec("UPDATE tag_outbox_obligation SET next_attempt_at = 1 WHERE status = 'pending'");
+    });
+    expect(await rearmScheduler(value)).toBe(base);
+    await expect(scanSource(value, Date.now())).resolves.toMatchObject({
+      pendingCount: 1,
+      findings: [expect.objectContaining({ eventId: candidate(value, "e5-registration").eventId, status: "pending" })],
+    });
   });
 });

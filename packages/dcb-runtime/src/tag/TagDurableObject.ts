@@ -3131,17 +3131,22 @@ export class TagDurableObject implements DurableObject {
   private nextSqlAlarmDue(): number | null {
     const sql = this.sqlStorage();
     if (sql === undefined) return this.fallbackRecord?.alarmDueAt ?? null;
+    // Pending outbox obligations schedule the DO alarm only when auto-drain is
+    // armed. With AUTO_DRAIN_OUTBOX unset/false, runAlarm never drains them, so
+    // including their next_attempt_at would re-arm to a past due forever (#343).
+    // Obligations remain durable and scannable either way.
+    const includeOutboxObligations = this.env.AUTO_DRAIN_OUTBOX === "true";
     const row = sql.exec<SqlRow>(`
       SELECT MIN(due_at) AS due_at FROM (
         SELECT alarm_due_at AS due_at FROM tag_reservation
         UNION ALL
         SELECT next_attempt_at AS due_at FROM tag_outbox_obligation
-        WHERE status = 'pending'
+        WHERE status = 'pending' AND ?
         UNION ALL
         SELECT next_attempt_at AS due_at FROM tag_source_partition_registration
         WHERE status = 'pending'
       )
-    `).toArray()[0];
+    `, includeOutboxObligations ? 1 : 0).toArray()[0];
     return row === undefined ? null : sqlNullableNumber(row.due_at, "due_at");
   }
 
