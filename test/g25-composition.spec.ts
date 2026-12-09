@@ -1,4 +1,4 @@
-import { env } from "cloudflare:test";
+import { createExecutionContext, env, waitOnExecutionContext } from "cloudflare:test";
 import { beforeAll, describe, expect, it } from "vitest";
 // @ts-expect-error Vite raw migration fixture.
 import g32Migration from "../migrations/d1/g32/0001_dcb_events.sql?raw";
@@ -57,7 +57,7 @@ function message(serviceId: string, suffix: string): DownstreamOutboxMessage {
     attemptId: `g25-attempt-${suffix}`, eventId: `g25-event-${suffix}`,
     suid: `g25-suid-${suffix}`,
     payload: JSON.stringify({ eventType: "RoomReserved", reservationId: `g25-${suffix}`, roomId: "g25-room", userId: "g25-user" }),
-    eventTags: [tag], eventType: "RoomReserved", enqueuedAt: Date.now(),
+    eventTags: [tag], eventType: "RoomReserved", enqueuedAt: Date.now(), obligationSequence: 1,
   });
 }
 
@@ -108,14 +108,35 @@ async function invokeDeployedQueue(body: DownstreamOutboxMessage, serviceId: str
   return { acked, retried, waits };
 }
 
-async function invokeDeployedScheduled(serviceId: string): Promise<void> {
+async function invokeDeployedScheduled(message: DownstreamOutboxMessage): Promise<void> {
   const scheduled = worker.scheduled as unknown as ((
     controller: ScheduledController,
     inputEnv: Record<string, unknown>,
     ctx: ExecutionContext,
   ) => Promise<void>) | undefined;
   if (scheduled === undefined) throw new Error("deployed meeting-room Worker must expose scheduled");
-  await scheduled({} as ScheduledController, deployedEnvironment(serviceId), {} as ExecutionContext);
+  // The Queue fixture omits TAG to isolate receiver behavior. Scheduled
+  // recovery now needs a source page proving the already-stored receipt.
+  const tags = {
+    idFromName: (name: string) => name,
+    get: () => ({
+      async fetch(request: Request) {
+        const snapshot = await request.json<Record<string, unknown>>();
+        expect(snapshot).toMatchObject({
+          serviceId: message.serviceId, tag: message.tag, afterSequence: 0, upperBoundSequence: 1,
+        });
+        return Response.json({
+          ...snapshot,
+          observedMaxSequence: 1,
+          hasMore: false,
+          rows: [{ ...message.completeness, eventId: message.eventId, status: "pending" }],
+        });
+      },
+    }),
+  };
+  const context = createExecutionContext();
+  await scheduled({} as ScheduledController, { ...deployedEnvironment(message.serviceId), TAG: tags }, context);
+  await waitOnExecutionContext(context);
 }
 
 describe("SDT-G25 unsafe-window consumer composition", () => {
@@ -215,7 +236,7 @@ describe("SDT-G25 unsafe-window consumer composition", () => {
     // the durable event even though every immediate Queue delivery retried.
     await database().prepare('UPDATE dcb_event_ops SET "LastArrivedAt" = 0 WHERE "ServiceId" = ? AND "Id" = ?')
       .bind(serviceId, queued.eventId).run();
-    await invokeDeployedScheduled(serviceId);
+    await invokeDeployedScheduled(queued);
     const views = new D1MaterializedViewStore(mvDatabase()); await views.initialize();
     const recovered = await views.queryRowsWithTotal(serviceId, "ReservationProjector", { limit: 20 });
     expect(recovered.rows[0]?.value).toMatchObject({ reservationId: "g25-fault", status: "reserved" });

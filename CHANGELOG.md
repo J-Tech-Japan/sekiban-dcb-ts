@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### @sekiban/dcb-runtime
+
+- Export `runGlobalCompletenessTick` for no-cron hosts and use it in
+  Cloudflare `scheduled`. Apply pipeline-D1 migration
+  `0023_completeness_tick_lease.sql` before upgrading: without it, the
+  scanner does not publish and scheduled live polling stays bounded.
+
 ## @sekiban/dcb-domain 0.3.1 (matched release)
 
 These package versions are release candidates until the separate maintainer

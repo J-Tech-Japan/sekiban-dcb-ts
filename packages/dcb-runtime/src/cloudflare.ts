@@ -46,6 +46,7 @@ import {
   TagStateDurableObject as RuntimeTagStateDurableObject,
   configureTagStateProjectorRegistry,
 } from "./tagstate/TagStateDurableObject";
+import { runGlobalCompletenessTick } from "./completeness/CompletenessTick";
 import { GlobalCompletenessReconciler } from "./completeness/GlobalCompletenessReconciler";
 import type { GlobalCompletenessScanResult } from "./completeness/types";
 import type { StoredEvent } from "./store/types";
@@ -244,10 +245,10 @@ export interface BeforeLiveProjectionPollResult {
  * frontier (or by `null` when none exists).
  */
 export function scheduledLiveProjectionMaximumSuid(
-  scan: Pick<GlobalCompletenessScanResult, "kind">,
+  scan: Pick<GlobalCompletenessScanResult, "kind"> | undefined,
   retainedFrontierSuid: string | null | undefined,
 ): string | null | undefined {
-  return scan.kind === "FULL" ? undefined : retainedFrontierSuid ?? null;
+  return scan?.kind === "FULL" ? undefined : retainedFrontierSuid ?? null;
 }
 
 /**
@@ -536,14 +537,20 @@ export function createCloudflareOnlyRuntimeWorker(
       const serviceIdentity = options.serviceIdentityProvider ?? envServiceIdentity(env);
       const serviceId = requireServiceIdentity(serviceIdentity);
       await stabilizeDownstream(env, { storeProvider }, undefined, serviceIdentity);
-      // This scan is source-driven and independent from Queue arrival. Its
-      // health/finding tables are the only G44 interim BLOCK/UNSETTLED path.
-      const scan = await new GlobalCompletenessReconciler(env.D1, env.TAG).reconcile(serviceId, Date.now());
+      const tick = await runGlobalCompletenessTick(env, { serviceIdentityProvider: serviceIdentity });
+      const scan = tick.ran ? tick.scan : undefined;
+      if (!tick.ran && tick.reason !== "lease_held" && tick.reason !== "throttled") {
+        console.warn("global_completeness_tick_skipped", { serviceId, reason: tick.reason });
+      }
       // A source gap, page failure, or stale/unknown scan can never advance
       // a live projection past the last proven frontier. The source receipt
       // remains retryable, but the poll still runs so retained safe work and
-      // projection liveness are not starved on a BLOCK tick.
-      const safeLane = await options.beforeLiveProjectionPoll?.({ env, serviceId, scan, ctx });
+      // projection liveness are not starved on a BLOCK or skipped tick.
+      const safeLane = scan === undefined
+        ? await new GlobalCompletenessReconciler(env.D1, env.TAG).readHealth(serviceId, Date.now())
+          .then((health) => ({ frontierSuid: health.lastSettledFrontierSuid }))
+          .catch(() => ({ frontierSuid: null }))
+        : await options.beforeLiveProjectionPoll?.({ env, serviceId, scan, ctx });
       await pollLiveProjections(env, {
         registry: composition.projectors,
         storeProvider,
@@ -600,6 +607,8 @@ export type {
   ShardRotationState,
 } from "./shard/ShardRotation";
 export { GlobalCompletenessReconciler } from "./completeness/GlobalCompletenessReconciler";
+export { runGlobalCompletenessTick } from "./completeness/CompletenessTick";
+export type { GlobalCompletenessTickEnvironment, GlobalCompletenessTickOptions } from "./completeness/CompletenessTick";
 export {
   G44_HEALTH_STALE_AFTER_MS,
   G44_SCANNER_VERSION,
@@ -610,6 +619,8 @@ export type {
   GlobalCompletenessCoverage,
   GlobalCompletenessHealthRecord,
   GlobalCompletenessScanResult,
+  GlobalCompletenessTickResult,
+  GlobalCompletenessTickSkipReason,
   SourceObligationFact,
   SourceObligationPage,
   SourcePartitionSnapshot,

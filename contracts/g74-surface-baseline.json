@@ -36666,7 +36666,7 @@
             {
               "file": "dist/completeness/GlobalCompletenessReconciler.d.ts",
               "kind": "class",
-              "text": "export declare class GlobalCompletenessReconciler { private readonly database; private readonly tags; private readonly scannerVersion; private readonly options; constructor(database: D1Database, tags: DurableObjectNamespace, scannerVersion?: string, options?: GlobalCompletenessReconcilerOptions); reconcile(serviceId: string, nowMs: number): Promise<GlobalCompletenessScanResult>; private readSourcePage; readHealth(serviceId: string, nowMs: number, staleAfterMs?: number): Promise<GlobalCompletenessHealthRecord>; coverage(serviceId: string, nowMs: number): Promise<GlobalCompletenessCoverage>; coverageForObligation(serviceId: string, tag: string, obligationSequence: number, nowMs: number): Promise<GlobalCompletenessCoverage>; recordDetectorFailure(serviceId: string, error: unknown, nowMs: number): Promise<void>; globalReceiptMatches(serviceId: string, tag: string, obligation: SourceObligationFact): Promise<boolean>; private snapshotPartitions; private assertSnapshotUniverseUnchanged; private assertStartPartitionsRetained; private assertPage; private settledFrontierAtSnapshot; private latestFindingPartitionTag; private appendObligationFinding; private appendFinding; private writeHealth; }",
+              "text": "export declare class GlobalCompletenessReconciler { private readonly database; private readonly tags; private readonly scannerVersion; private readonly options; constructor(database: D1Database, tags: DurableObjectNamespace, scannerVersion?: string, options?: GlobalCompletenessReconcilerOptions); reconcile(serviceId: string, nowMs: number): Promise<GlobalCompletenessScanResult>; runTick(serviceId: string): Promise<GlobalCompletenessTickResult>; private runLeasedScan; private releaseLease; private acquireLease; private renewLease; private scan; private readSourcePage; readHealth(serviceId: string, nowMs: number, staleAfterMs?: number): Promise<GlobalCompletenessHealthRecord>; coverage(serviceId: string, nowMs: number): Promise<GlobalCompletenessCoverage>; coverageForObligation(serviceId: string, tag: string, obligationSequence: number, nowMs: number): Promise<GlobalCompletenessCoverage>; recordDetectorFailure(serviceId: string, error: unknown, nowMs: number): Promise<void>; globalReceiptMatches(serviceId: string, tag: string, obligation: SourceObligationFact): Promise<boolean>; private snapshotPartitions; private assertSnapshotUniverseUnchanged; private assertStartPartitionsRetained; private assertPage; private settledFrontierAtSnapshot; private latestFindingPartitionTag; private appendObligationFinding; private appendFinding; private writeHealth; }",
               "typeParameters": []
             }
           ],
@@ -36736,6 +36736,42 @@
               "optional": false,
               "readonly": false,
               "type": "(serviceId: string, nowMs: number) => Promise<GlobalCompletenessScanResult>"
+            },
+            {
+              "name": "runTick",
+              "optional": false,
+              "readonly": false,
+              "type": "(serviceId: string) => Promise<GlobalCompletenessTickResult>"
+            },
+            {
+              "name": "runLeasedScan",
+              "optional": false,
+              "readonly": false,
+              "type": "any"
+            },
+            {
+              "name": "releaseLease",
+              "optional": false,
+              "readonly": false,
+              "type": "any"
+            },
+            {
+              "name": "acquireLease",
+              "optional": false,
+              "readonly": false,
+              "type": "any"
+            },
+            {
+              "name": "renewLease",
+              "optional": false,
+              "readonly": false,
+              "type": "any"
+            },
+            {
+              "name": "scan",
+              "optional": false,
+              "readonly": false,
+              "type": "any"
             },
             {
               "name": "readSourcePage",
@@ -36868,6 +36904,480 @@
               "optional": false,
               "readonly": false,
               "type": "\"FAILED\" | \"UNKNOWN\" | \"BLOCK\" | \"FULL\""
+            }
+          ],
+          "syntax": {
+            "union": true,
+            "intersection": false,
+            "tuple": false,
+            "indexSignature": false,
+            "conditional": false,
+            "mapped": false,
+            "unknown": false,
+            "any": false,
+            "never": false,
+            "uniqueSymbol": false,
+            "brand": false
+          }
+        },
+        {
+          "name": "GlobalCompletenessTickEnvironment",
+          "namespace": {
+            "value": false,
+            "type": true,
+            "alias": true
+          },
+          "declarations": [
+            {
+              "file": "dist/completeness/CompletenessTick.d.ts",
+              "kind": "interface",
+              "text": "export interface GlobalCompletenessTickEnvironment extends ServiceIdentityEnvironment { readonly D1?: D1Database; readonly TAG?: DurableObjectNamespace; }",
+              "typeParameters": []
+            }
+          ],
+          "type": null,
+          "signatures": {
+            "call": [],
+            "construct": []
+          },
+          "members": [
+            {
+              "name": "D1",
+              "optional": true,
+              "readonly": true,
+              "type": "D1Database | undefined"
+            },
+            {
+              "name": "TAG",
+              "optional": true,
+              "readonly": true,
+              "type": "DurableObjectNamespace<unknown> | undefined"
+            },
+            {
+              "name": "SDT_SERVICE_ID",
+              "optional": true,
+              "readonly": true,
+              "type": "string | undefined"
+            }
+          ],
+          "syntax": {
+            "union": false,
+            "intersection": false,
+            "tuple": false,
+            "indexSignature": false,
+            "conditional": true,
+            "mapped": false,
+            "unknown": false,
+            "any": false,
+            "never": false,
+            "uniqueSymbol": false,
+            "brand": false
+          }
+        },
+        {
+          "name": "GlobalCompletenessTickOptions",
+          "namespace": {
+            "value": false,
+            "type": true,
+            "alias": true
+          },
+          "declarations": [
+            {
+              "file": "dist/completeness/CompletenessTick.d.ts",
+              "kind": "interface",
+              "text": "export interface GlobalCompletenessTickOptions { readonly serviceIdentityProvider?: ServiceIdentityProvider; }",
+              "typeParameters": []
+            }
+          ],
+          "type": null,
+          "signatures": {
+            "call": [],
+            "construct": []
+          },
+          "members": [
+            {
+              "name": "serviceIdentityProvider",
+              "optional": true,
+              "readonly": true,
+              "type": "ServiceIdentityProvider | undefined"
+            }
+          ],
+          "syntax": {
+            "union": false,
+            "intersection": false,
+            "tuple": false,
+            "indexSignature": false,
+            "conditional": false,
+            "mapped": false,
+            "unknown": false,
+            "any": false,
+            "never": false,
+            "uniqueSymbol": false,
+            "brand": false
+          }
+        },
+        {
+          "name": "GlobalCompletenessTickResult",
+          "namespace": {
+            "value": false,
+            "type": true,
+            "alias": true
+          },
+          "declarations": [
+            {
+              "file": "dist/completeness/types.d.ts",
+              "kind": "type",
+              "text": "export type GlobalCompletenessTickResult = Readonly<{ ran: false; reason: GlobalCompletenessTickSkipReason; }> | Readonly<{ ran: true; scan: GlobalCompletenessScanResult; }>;",
+              "typeParameters": []
+            }
+          ],
+          "type": "Readonly<{ ran: false; reason: GlobalCompletenessTickSkipReason; }> | Readonly<{ ran: true; scan: GlobalCompletenessScanResult; }>",
+          "signatures": {
+            "call": [],
+            "construct": []
+          },
+          "members": [
+            {
+              "name": "ran",
+              "optional": false,
+              "readonly": false,
+              "type": "boolean"
+            }
+          ],
+          "syntax": {
+            "union": true,
+            "intersection": false,
+            "tuple": false,
+            "indexSignature": false,
+            "conditional": false,
+            "mapped": false,
+            "unknown": false,
+            "any": false,
+            "never": false,
+            "uniqueSymbol": false,
+            "brand": false
+          }
+        },
+        {
+          "name": "GlobalCompletenessTickSkipReason",
+          "namespace": {
+            "value": false,
+            "type": true,
+            "alias": true
+          },
+          "declarations": [
+            {
+              "file": "dist/completeness/types.d.ts",
+              "kind": "type",
+              "text": "export type GlobalCompletenessTickSkipReason = \"bindings_missing\" | \"lease_storage_missing\" | \"lease_storage_error\" | \"lease_held\" | \"throttled\" | \"fence_rejected\" | \"publication_failed\";",
+              "typeParameters": []
+            }
+          ],
+          "type": "\"bindings_missing\" | \"lease_storage_missing\" | \"lease_storage_error\" | \"lease_held\" | \"throttled\" | \"fence_rejected\" | \"publication_failed\"",
+          "signatures": {
+            "call": [],
+            "construct": []
+          },
+          "members": [
+            {
+              "name": "toString",
+              "optional": false,
+              "readonly": false,
+              "type": "() => string"
+            },
+            {
+              "name": "charAt",
+              "optional": false,
+              "readonly": false,
+              "type": "(pos: number) => string"
+            },
+            {
+              "name": "charCodeAt",
+              "optional": false,
+              "readonly": false,
+              "type": "(index: number) => number"
+            },
+            {
+              "name": "concat",
+              "optional": false,
+              "readonly": false,
+              "type": "(...strings: string[]) => string"
+            },
+            {
+              "name": "indexOf",
+              "optional": false,
+              "readonly": false,
+              "type": "(searchString: string, position?: number) => number"
+            },
+            {
+              "name": "lastIndexOf",
+              "optional": false,
+              "readonly": false,
+              "type": "(searchString: string, position?: number) => number"
+            },
+            {
+              "name": "localeCompare",
+              "optional": false,
+              "readonly": false,
+              "type": "{ (that: string): number; (that: string, locales?: string | string[], options?: Intl.CollatorOptions): number; (that: string, locales?: Intl.LocalesArgument, options?: Intl.CollatorOptions): number; }"
+            },
+            {
+              "name": "match",
+              "optional": false,
+              "readonly": false,
+              "type": "{ (regexp: string | RegExp): RegExpMatchArray | null; (matcher: { [Symbol.match](string: string): RegExpMatchArray | null; }): RegExpMatchArray | null; }"
+            },
+            {
+              "name": "replace",
+              "optional": false,
+              "readonly": false,
+              "type": "{ (searchValue: string | RegExp, replaceValue: string): string; (searchValue: string | RegExp, replacer: (substring: string, ...args: any[]) => string): string; (searchValue: { [Symbol.replace](string: string, replaceValue: string): string; }, replaceValue: string): string; (searchValue: { [Symbol.replace](string: string, replacer: (substring: string, ...args: any[]) => string): string; }, replacer: (substring: string, ...args: any[]) => string): string; }"
+            },
+            {
+              "name": "search",
+              "optional": false,
+              "readonly": false,
+              "type": "{ (regexp: string | RegExp): number; (searcher: { [Symbol.search](string: string): number; }): number; }"
+            },
+            {
+              "name": "slice",
+              "optional": false,
+              "readonly": false,
+              "type": "(start?: number, end?: number) => string"
+            },
+            {
+              "name": "split",
+              "optional": false,
+              "readonly": false,
+              "type": "{ (separator: string | RegExp, limit?: number): string[]; (splitter: { [Symbol.split](string: string, limit?: number): string[]; }, limit?: number): string[]; }"
+            },
+            {
+              "name": "substring",
+              "optional": false,
+              "readonly": false,
+              "type": "(start: number, end?: number) => string"
+            },
+            {
+              "name": "toLowerCase",
+              "optional": false,
+              "readonly": false,
+              "type": "() => string"
+            },
+            {
+              "name": "toLocaleLowerCase",
+              "optional": false,
+              "readonly": false,
+              "type": "{ (locales?: string | string[]): string; (locales?: Intl.LocalesArgument): string; }"
+            },
+            {
+              "name": "toUpperCase",
+              "optional": false,
+              "readonly": false,
+              "type": "() => string"
+            },
+            {
+              "name": "toLocaleUpperCase",
+              "optional": false,
+              "readonly": false,
+              "type": "{ (locales?: string | string[]): string; (locales?: Intl.LocalesArgument): string; }"
+            },
+            {
+              "name": "trim",
+              "optional": false,
+              "readonly": false,
+              "type": "() => string"
+            },
+            {
+              "name": "length",
+              "optional": false,
+              "readonly": true,
+              "type": "number"
+            },
+            {
+              "name": "substr",
+              "optional": false,
+              "readonly": false,
+              "type": "(from: number, length?: number) => string"
+            },
+            {
+              "name": "valueOf",
+              "optional": false,
+              "readonly": false,
+              "type": "() => string"
+            },
+            {
+              "name": "codePointAt",
+              "optional": false,
+              "readonly": false,
+              "type": "(pos: number) => number | undefined"
+            },
+            {
+              "name": "includes",
+              "optional": false,
+              "readonly": false,
+              "type": "(searchString: string, position?: number) => boolean"
+            },
+            {
+              "name": "endsWith",
+              "optional": false,
+              "readonly": false,
+              "type": "(searchString: string, endPosition?: number) => boolean"
+            },
+            {
+              "name": "normalize",
+              "optional": false,
+              "readonly": false,
+              "type": "{ (form: \"NFC\" | \"NFD\" | \"NFKC\" | \"NFKD\"): string; (form?: string): string; }"
+            },
+            {
+              "name": "repeat",
+              "optional": false,
+              "readonly": false,
+              "type": "(count: number) => string"
+            },
+            {
+              "name": "startsWith",
+              "optional": false,
+              "readonly": false,
+              "type": "(searchString: string, position?: number) => boolean"
+            },
+            {
+              "name": "anchor",
+              "optional": false,
+              "readonly": false,
+              "type": "(name: string) => string"
+            },
+            {
+              "name": "big",
+              "optional": false,
+              "readonly": false,
+              "type": "() => string"
+            },
+            {
+              "name": "blink",
+              "optional": false,
+              "readonly": false,
+              "type": "() => string"
+            },
+            {
+              "name": "bold",
+              "optional": false,
+              "readonly": false,
+              "type": "() => string"
+            },
+            {
+              "name": "fixed",
+              "optional": false,
+              "readonly": false,
+              "type": "() => string"
+            },
+            {
+              "name": "fontcolor",
+              "optional": false,
+              "readonly": false,
+              "type": "(color: string) => string"
+            },
+            {
+              "name": "fontsize",
+              "optional": false,
+              "readonly": false,
+              "type": "{ (size: number): string; (size: string): string; }"
+            },
+            {
+              "name": "italics",
+              "optional": false,
+              "readonly": false,
+              "type": "() => string"
+            },
+            {
+              "name": "link",
+              "optional": false,
+              "readonly": false,
+              "type": "(url: string) => string"
+            },
+            {
+              "name": "small",
+              "optional": false,
+              "readonly": false,
+              "type": "() => string"
+            },
+            {
+              "name": "strike",
+              "optional": false,
+              "readonly": false,
+              "type": "() => string"
+            },
+            {
+              "name": "sub",
+              "optional": false,
+              "readonly": false,
+              "type": "() => string"
+            },
+            {
+              "name": "sup",
+              "optional": false,
+              "readonly": false,
+              "type": "() => string"
+            },
+            {
+              "name": "padStart",
+              "optional": false,
+              "readonly": false,
+              "type": "(maxLength: number, fillString?: string) => string"
+            },
+            {
+              "name": "padEnd",
+              "optional": false,
+              "readonly": false,
+              "type": "(maxLength: number, fillString?: string) => string"
+            },
+            {
+              "name": "trimEnd",
+              "optional": false,
+              "readonly": false,
+              "type": "() => string"
+            },
+            {
+              "name": "trimStart",
+              "optional": false,
+              "readonly": false,
+              "type": "() => string"
+            },
+            {
+              "name": "trimLeft",
+              "optional": false,
+              "readonly": false,
+              "type": "() => string"
+            },
+            {
+              "name": "trimRight",
+              "optional": false,
+              "readonly": false,
+              "type": "() => string"
+            },
+            {
+              "name": "matchAll",
+              "optional": false,
+              "readonly": false,
+              "type": "(regexp: RegExp) => RegExpStringIterator<RegExpExecArray>"
+            },
+            {
+              "name": "replaceAll",
+              "optional": false,
+              "readonly": false,
+              "type": "{ (searchValue: string | RegExp, replaceValue: string): string; (searchValue: string | RegExp, replacer: (substring: string, ...args: any[]) => string): string; }"
+            },
+            {
+              "name": "at",
+              "optional": false,
+              "readonly": false,
+              "type": "(index: number) => string | undefined"
+            },
+            {
+              "name": "__@iterator@83",
+              "optional": false,
+              "readonly": false,
+              "type": "() => StringIterator<string>"
             }
           ],
           "syntax": {
@@ -44975,6 +45485,60 @@
           }
         },
         {
+          "name": "runGlobalCompletenessTick",
+          "namespace": {
+            "value": true,
+            "type": false,
+            "alias": true
+          },
+          "declarations": [
+            {
+              "file": "dist/completeness/CompletenessTick.d.ts",
+              "kind": "function",
+              "text": "export declare function runGlobalCompletenessTick(env: GlobalCompletenessTickEnvironment, options?: GlobalCompletenessTickOptions): Promise<GlobalCompletenessTickResult>;",
+              "typeParameters": []
+            }
+          ],
+          "type": "(env: GlobalCompletenessTickEnvironment, options?: GlobalCompletenessTickOptions) => Promise<GlobalCompletenessTickResult>",
+          "signatures": {
+            "call": [
+              {
+                "typeParameters": [],
+                "parameters": [
+                  {
+                    "name": "env",
+                    "optional": false,
+                    "rest": false,
+                    "type": "GlobalCompletenessTickEnvironment"
+                  },
+                  {
+                    "name": "options",
+                    "optional": true,
+                    "rest": false,
+                    "type": "GlobalCompletenessTickOptions | undefined"
+                  }
+                ],
+                "returnType": "Promise<GlobalCompletenessTickResult>"
+              }
+            ],
+            "construct": []
+          },
+          "members": [],
+          "syntax": {
+            "union": false,
+            "intersection": false,
+            "tuple": false,
+            "indexSignature": false,
+            "conditional": false,
+            "mapped": false,
+            "unknown": false,
+            "any": false,
+            "never": false,
+            "uniqueSymbol": false,
+            "brand": false
+          }
+        },
+        {
           "name": "RuntimeCommandLike",
           "namespace": {
             "value": false,
@@ -50797,6 +51361,7 @@
         "requireServiceIdentity",
         "resolveDeliveryIdentity",
         "rotateAppend",
+        "runGlobalCompletenessTick",
         "safeWindowCeilingExceeded",
         "safeWindowCutoffSuid",
         "safeWindowMs",
@@ -62883,7 +63448,7 @@
             {
               "file": "dist/completeness/GlobalCompletenessReconciler.d.ts",
               "kind": "class",
-              "text": "export declare class GlobalCompletenessReconciler { private readonly database; private readonly tags; private readonly scannerVersion; private readonly options; constructor(database: D1Database, tags: DurableObjectNamespace, scannerVersion?: string, options?: GlobalCompletenessReconcilerOptions); reconcile(serviceId: string, nowMs: number): Promise<GlobalCompletenessScanResult>; private readSourcePage; readHealth(serviceId: string, nowMs: number, staleAfterMs?: number): Promise<GlobalCompletenessHealthRecord>; coverage(serviceId: string, nowMs: number): Promise<GlobalCompletenessCoverage>; coverageForObligation(serviceId: string, tag: string, obligationSequence: number, nowMs: number): Promise<GlobalCompletenessCoverage>; recordDetectorFailure(serviceId: string, error: unknown, nowMs: number): Promise<void>; globalReceiptMatches(serviceId: string, tag: string, obligation: SourceObligationFact): Promise<boolean>; private snapshotPartitions; private assertSnapshotUniverseUnchanged; private assertStartPartitionsRetained; private assertPage; private settledFrontierAtSnapshot; private latestFindingPartitionTag; private appendObligationFinding; private appendFinding; private writeHealth; }",
+              "text": "export declare class GlobalCompletenessReconciler { private readonly database; private readonly tags; private readonly scannerVersion; private readonly options; constructor(database: D1Database, tags: DurableObjectNamespace, scannerVersion?: string, options?: GlobalCompletenessReconcilerOptions); reconcile(serviceId: string, nowMs: number): Promise<GlobalCompletenessScanResult>; runTick(serviceId: string): Promise<GlobalCompletenessTickResult>; private runLeasedScan; private releaseLease; private acquireLease; private renewLease; private scan; private readSourcePage; readHealth(serviceId: string, nowMs: number, staleAfterMs?: number): Promise<GlobalCompletenessHealthRecord>; coverage(serviceId: string, nowMs: number): Promise<GlobalCompletenessCoverage>; coverageForObligation(serviceId: string, tag: string, obligationSequence: number, nowMs: number): Promise<GlobalCompletenessCoverage>; recordDetectorFailure(serviceId: string, error: unknown, nowMs: number): Promise<void>; globalReceiptMatches(serviceId: string, tag: string, obligation: SourceObligationFact): Promise<boolean>; private snapshotPartitions; private assertSnapshotUniverseUnchanged; private assertStartPartitionsRetained; private assertPage; private settledFrontierAtSnapshot; private latestFindingPartitionTag; private appendObligationFinding; private appendFinding; private writeHealth; }",
               "typeParameters": []
             }
           ],
@@ -62953,6 +63518,42 @@
               "optional": false,
               "readonly": false,
               "type": "(serviceId: string, nowMs: number) => Promise<GlobalCompletenessScanResult>"
+            },
+            {
+              "name": "runTick",
+              "optional": false,
+              "readonly": false,
+              "type": "(serviceId: string) => Promise<GlobalCompletenessTickResult>"
+            },
+            {
+              "name": "runLeasedScan",
+              "optional": false,
+              "readonly": false,
+              "type": "any"
+            },
+            {
+              "name": "releaseLease",
+              "optional": false,
+              "readonly": false,
+              "type": "any"
+            },
+            {
+              "name": "acquireLease",
+              "optional": false,
+              "readonly": false,
+              "type": "any"
+            },
+            {
+              "name": "renewLease",
+              "optional": false,
+              "readonly": false,
+              "type": "any"
+            },
+            {
+              "name": "scan",
+              "optional": false,
+              "readonly": false,
+              "type": "any"
             },
             {
               "name": "readSourcePage",
@@ -63085,6 +63686,480 @@
               "optional": false,
               "readonly": false,
               "type": "\"FAILED\" | \"UNKNOWN\" | \"BLOCK\" | \"FULL\""
+            }
+          ],
+          "syntax": {
+            "union": true,
+            "intersection": false,
+            "tuple": false,
+            "indexSignature": false,
+            "conditional": false,
+            "mapped": false,
+            "unknown": false,
+            "any": false,
+            "never": false,
+            "uniqueSymbol": false,
+            "brand": false
+          }
+        },
+        {
+          "name": "GlobalCompletenessTickEnvironment",
+          "namespace": {
+            "value": false,
+            "type": true,
+            "alias": true
+          },
+          "declarations": [
+            {
+              "file": "dist/completeness/CompletenessTick.d.ts",
+              "kind": "interface",
+              "text": "export interface GlobalCompletenessTickEnvironment extends ServiceIdentityEnvironment { readonly D1?: D1Database; readonly TAG?: DurableObjectNamespace; }",
+              "typeParameters": []
+            }
+          ],
+          "type": null,
+          "signatures": {
+            "call": [],
+            "construct": []
+          },
+          "members": [
+            {
+              "name": "D1",
+              "optional": true,
+              "readonly": true,
+              "type": "D1Database | undefined"
+            },
+            {
+              "name": "TAG",
+              "optional": true,
+              "readonly": true,
+              "type": "DurableObjectNamespace<unknown> | undefined"
+            },
+            {
+              "name": "SDT_SERVICE_ID",
+              "optional": true,
+              "readonly": true,
+              "type": "string | undefined"
+            }
+          ],
+          "syntax": {
+            "union": false,
+            "intersection": false,
+            "tuple": false,
+            "indexSignature": false,
+            "conditional": true,
+            "mapped": false,
+            "unknown": false,
+            "any": false,
+            "never": false,
+            "uniqueSymbol": false,
+            "brand": false
+          }
+        },
+        {
+          "name": "GlobalCompletenessTickOptions",
+          "namespace": {
+            "value": false,
+            "type": true,
+            "alias": true
+          },
+          "declarations": [
+            {
+              "file": "dist/completeness/CompletenessTick.d.ts",
+              "kind": "interface",
+              "text": "export interface GlobalCompletenessTickOptions { readonly serviceIdentityProvider?: ServiceIdentityProvider; }",
+              "typeParameters": []
+            }
+          ],
+          "type": null,
+          "signatures": {
+            "call": [],
+            "construct": []
+          },
+          "members": [
+            {
+              "name": "serviceIdentityProvider",
+              "optional": true,
+              "readonly": true,
+              "type": "ServiceIdentityProvider | undefined"
+            }
+          ],
+          "syntax": {
+            "union": false,
+            "intersection": false,
+            "tuple": false,
+            "indexSignature": false,
+            "conditional": false,
+            "mapped": false,
+            "unknown": false,
+            "any": false,
+            "never": false,
+            "uniqueSymbol": false,
+            "brand": false
+          }
+        },
+        {
+          "name": "GlobalCompletenessTickResult",
+          "namespace": {
+            "value": false,
+            "type": true,
+            "alias": true
+          },
+          "declarations": [
+            {
+              "file": "dist/completeness/types.d.ts",
+              "kind": "type",
+              "text": "export type GlobalCompletenessTickResult = Readonly<{ ran: false; reason: GlobalCompletenessTickSkipReason; }> | Readonly<{ ran: true; scan: GlobalCompletenessScanResult; }>;",
+              "typeParameters": []
+            }
+          ],
+          "type": "Readonly<{ ran: false; reason: GlobalCompletenessTickSkipReason; }> | Readonly<{ ran: true; scan: GlobalCompletenessScanResult; }>",
+          "signatures": {
+            "call": [],
+            "construct": []
+          },
+          "members": [
+            {
+              "name": "ran",
+              "optional": false,
+              "readonly": false,
+              "type": "boolean"
+            }
+          ],
+          "syntax": {
+            "union": true,
+            "intersection": false,
+            "tuple": false,
+            "indexSignature": false,
+            "conditional": false,
+            "mapped": false,
+            "unknown": false,
+            "any": false,
+            "never": false,
+            "uniqueSymbol": false,
+            "brand": false
+          }
+        },
+        {
+          "name": "GlobalCompletenessTickSkipReason",
+          "namespace": {
+            "value": false,
+            "type": true,
+            "alias": true
+          },
+          "declarations": [
+            {
+              "file": "dist/completeness/types.d.ts",
+              "kind": "type",
+              "text": "export type GlobalCompletenessTickSkipReason = \"bindings_missing\" | \"lease_storage_missing\" | \"lease_storage_error\" | \"lease_held\" | \"throttled\" | \"fence_rejected\" | \"publication_failed\";",
+              "typeParameters": []
+            }
+          ],
+          "type": "\"bindings_missing\" | \"lease_storage_missing\" | \"lease_storage_error\" | \"lease_held\" | \"throttled\" | \"fence_rejected\" | \"publication_failed\"",
+          "signatures": {
+            "call": [],
+            "construct": []
+          },
+          "members": [
+            {
+              "name": "toString",
+              "optional": false,
+              "readonly": false,
+              "type": "() => string"
+            },
+            {
+              "name": "charAt",
+              "optional": false,
+              "readonly": false,
+              "type": "(pos: number) => string"
+            },
+            {
+              "name": "charCodeAt",
+              "optional": false,
+              "readonly": false,
+              "type": "(index: number) => number"
+            },
+            {
+              "name": "concat",
+              "optional": false,
+              "readonly": false,
+              "type": "(...strings: string[]) => string"
+            },
+            {
+              "name": "indexOf",
+              "optional": false,
+              "readonly": false,
+              "type": "(searchString: string, position?: number) => number"
+            },
+            {
+              "name": "lastIndexOf",
+              "optional": false,
+              "readonly": false,
+              "type": "(searchString: string, position?: number) => number"
+            },
+            {
+              "name": "localeCompare",
+              "optional": false,
+              "readonly": false,
+              "type": "{ (that: string): number; (that: string, locales?: string | string[], options?: Intl.CollatorOptions): number; (that: string, locales?: Intl.LocalesArgument, options?: Intl.CollatorOptions): number; }"
+            },
+            {
+              "name": "match",
+              "optional": false,
+              "readonly": false,
+              "type": "{ (regexp: string | RegExp): RegExpMatchArray | null; (matcher: { [Symbol.match](string: string): RegExpMatchArray | null; }): RegExpMatchArray | null; }"
+            },
+            {
+              "name": "replace",
+              "optional": false,
+              "readonly": false,
+              "type": "{ (searchValue: string | RegExp, replaceValue: string): string; (searchValue: string | RegExp, replacer: (substring: string, ...args: any[]) => string): string; (searchValue: { [Symbol.replace](string: string, replaceValue: string): string; }, replaceValue: string): string; (searchValue: { [Symbol.replace](string: string, replacer: (substring: string, ...args: any[]) => string): string; }, replacer: (substring: string, ...args: any[]) => string): string; }"
+            },
+            {
+              "name": "search",
+              "optional": false,
+              "readonly": false,
+              "type": "{ (regexp: string | RegExp): number; (searcher: { [Symbol.search](string: string): number; }): number; }"
+            },
+            {
+              "name": "slice",
+              "optional": false,
+              "readonly": false,
+              "type": "(start?: number, end?: number) => string"
+            },
+            {
+              "name": "split",
+              "optional": false,
+              "readonly": false,
+              "type": "{ (separator: string | RegExp, limit?: number): string[]; (splitter: { [Symbol.split](string: string, limit?: number): string[]; }, limit?: number): string[]; }"
+            },
+            {
+              "name": "substring",
+              "optional": false,
+              "readonly": false,
+              "type": "(start: number, end?: number) => string"
+            },
+            {
+              "name": "toLowerCase",
+              "optional": false,
+              "readonly": false,
+              "type": "() => string"
+            },
+            {
+              "name": "toLocaleLowerCase",
+              "optional": false,
+              "readonly": false,
+              "type": "{ (locales?: string | string[]): string; (locales?: Intl.LocalesArgument): string; }"
+            },
+            {
+              "name": "toUpperCase",
+              "optional": false,
+              "readonly": false,
+              "type": "() => string"
+            },
+            {
+              "name": "toLocaleUpperCase",
+              "optional": false,
+              "readonly": false,
+              "type": "{ (locales?: string | string[]): string; (locales?: Intl.LocalesArgument): string; }"
+            },
+            {
+              "name": "trim",
+              "optional": false,
+              "readonly": false,
+              "type": "() => string"
+            },
+            {
+              "name": "length",
+              "optional": false,
+              "readonly": true,
+              "type": "number"
+            },
+            {
+              "name": "substr",
+              "optional": false,
+              "readonly": false,
+              "type": "(from: number, length?: number) => string"
+            },
+            {
+              "name": "valueOf",
+              "optional": false,
+              "readonly": false,
+              "type": "() => string"
+            },
+            {
+              "name": "codePointAt",
+              "optional": false,
+              "readonly": false,
+              "type": "(pos: number) => number | undefined"
+            },
+            {
+              "name": "includes",
+              "optional": false,
+              "readonly": false,
+              "type": "(searchString: string, position?: number) => boolean"
+            },
+            {
+              "name": "endsWith",
+              "optional": false,
+              "readonly": false,
+              "type": "(searchString: string, endPosition?: number) => boolean"
+            },
+            {
+              "name": "normalize",
+              "optional": false,
+              "readonly": false,
+              "type": "{ (form: \"NFC\" | \"NFD\" | \"NFKC\" | \"NFKD\"): string; (form?: string): string; }"
+            },
+            {
+              "name": "repeat",
+              "optional": false,
+              "readonly": false,
+              "type": "(count: number) => string"
+            },
+            {
+              "name": "startsWith",
+              "optional": false,
+              "readonly": false,
+              "type": "(searchString: string, position?: number) => boolean"
+            },
+            {
+              "name": "anchor",
+              "optional": false,
+              "readonly": false,
+              "type": "(name: string) => string"
+            },
+            {
+              "name": "big",
+              "optional": false,
+              "readonly": false,
+              "type": "() => string"
+            },
+            {
+              "name": "blink",
+              "optional": false,
+              "readonly": false,
+              "type": "() => string"
+            },
+            {
+              "name": "bold",
+              "optional": false,
+              "readonly": false,
+              "type": "() => string"
+            },
+            {
+              "name": "fixed",
+              "optional": false,
+              "readonly": false,
+              "type": "() => string"
+            },
+            {
+              "name": "fontcolor",
+              "optional": false,
+              "readonly": false,
+              "type": "(color: string) => string"
+            },
+            {
+              "name": "fontsize",
+              "optional": false,
+              "readonly": false,
+              "type": "{ (size: number): string; (size: string): string; }"
+            },
+            {
+              "name": "italics",
+              "optional": false,
+              "readonly": false,
+              "type": "() => string"
+            },
+            {
+              "name": "link",
+              "optional": false,
+              "readonly": false,
+              "type": "(url: string) => string"
+            },
+            {
+              "name": "small",
+              "optional": false,
+              "readonly": false,
+              "type": "() => string"
+            },
+            {
+              "name": "strike",
+              "optional": false,
+              "readonly": false,
+              "type": "() => string"
+            },
+            {
+              "name": "sub",
+              "optional": false,
+              "readonly": false,
+              "type": "() => string"
+            },
+            {
+              "name": "sup",
+              "optional": false,
+              "readonly": false,
+              "type": "() => string"
+            },
+            {
+              "name": "padStart",
+              "optional": false,
+              "readonly": false,
+              "type": "(maxLength: number, fillString?: string) => string"
+            },
+            {
+              "name": "padEnd",
+              "optional": false,
+              "readonly": false,
+              "type": "(maxLength: number, fillString?: string) => string"
+            },
+            {
+              "name": "trimEnd",
+              "optional": false,
+              "readonly": false,
+              "type": "() => string"
+            },
+            {
+              "name": "trimStart",
+              "optional": false,
+              "readonly": false,
+              "type": "() => string"
+            },
+            {
+              "name": "trimLeft",
+              "optional": false,
+              "readonly": false,
+              "type": "() => string"
+            },
+            {
+              "name": "trimRight",
+              "optional": false,
+              "readonly": false,
+              "type": "() => string"
+            },
+            {
+              "name": "matchAll",
+              "optional": false,
+              "readonly": false,
+              "type": "(regexp: RegExp) => RegExpStringIterator<RegExpExecArray>"
+            },
+            {
+              "name": "replaceAll",
+              "optional": false,
+              "readonly": false,
+              "type": "{ (searchValue: string | RegExp, replaceValue: string): string; (searchValue: string | RegExp, replacer: (substring: string, ...args: any[]) => string): string; }"
+            },
+            {
+              "name": "at",
+              "optional": false,
+              "readonly": false,
+              "type": "(index: number) => string | undefined"
+            },
+            {
+              "name": "__@iterator@83",
+              "optional": false,
+              "readonly": false,
+              "type": "() => StringIterator<string>"
             }
           ],
           "syntax": {
@@ -66154,6 +67229,60 @@
           }
         },
         {
+          "name": "runGlobalCompletenessTick",
+          "namespace": {
+            "value": true,
+            "type": false,
+            "alias": true
+          },
+          "declarations": [
+            {
+              "file": "dist/completeness/CompletenessTick.d.ts",
+              "kind": "function",
+              "text": "export declare function runGlobalCompletenessTick(env: GlobalCompletenessTickEnvironment, options?: GlobalCompletenessTickOptions): Promise<GlobalCompletenessTickResult>;",
+              "typeParameters": []
+            }
+          ],
+          "type": "(env: GlobalCompletenessTickEnvironment, options?: GlobalCompletenessTickOptions) => Promise<GlobalCompletenessTickResult>",
+          "signatures": {
+            "call": [
+              {
+                "typeParameters": [],
+                "parameters": [
+                  {
+                    "name": "env",
+                    "optional": false,
+                    "rest": false,
+                    "type": "GlobalCompletenessTickEnvironment"
+                  },
+                  {
+                    "name": "options",
+                    "optional": true,
+                    "rest": false,
+                    "type": "GlobalCompletenessTickOptions | undefined"
+                  }
+                ],
+                "returnType": "Promise<GlobalCompletenessTickResult>"
+              }
+            ],
+            "construct": []
+          },
+          "members": [],
+          "syntax": {
+            "union": false,
+            "intersection": false,
+            "tuple": false,
+            "indexSignature": false,
+            "conditional": false,
+            "mapped": false,
+            "unknown": false,
+            "any": false,
+            "never": false,
+            "uniqueSymbol": false,
+            "brand": false
+          }
+        },
+        {
           "name": "SafeViewCoverageContext",
           "namespace": {
             "value": false,
@@ -66230,11 +67359,11 @@
             {
               "file": "dist/cloudflare.d.ts",
               "kind": "function",
-              "text": "export declare function scheduledLiveProjectionMaximumSuid(scan: Pick<GlobalCompletenessScanResult, \"kind\">, retainedFrontierSuid: string | null | undefined): string | null | undefined;",
+              "text": "export declare function scheduledLiveProjectionMaximumSuid(scan: Pick<GlobalCompletenessScanResult, \"kind\"> | undefined, retainedFrontierSuid: string | null | undefined): string | null | undefined;",
               "typeParameters": []
             }
           ],
-          "type": "(scan: Pick<GlobalCompletenessScanResult, \"kind\">, retainedFrontierSuid: string | null | undefined) => string | null | undefined",
+          "type": "(scan: Pick<GlobalCompletenessScanResult, \"kind\"> | undefined, retainedFrontierSuid: string | null | undefined) => string | null | undefined",
           "signatures": {
             "call": [
               {
@@ -66244,7 +67373,7 @@
                     "name": "scan",
                     "optional": false,
                     "rest": false,
-                    "type": "Pick<GlobalCompletenessScanResult, \"kind\">"
+                    "type": "Pick<GlobalCompletenessScanResult, \"kind\"> | undefined"
                   },
                   {
                     "name": "retainedFrontierSuid",
@@ -68493,6 +69622,7 @@
         "requireServiceIdentity",
         "rotateAppend",
         "runG42JournalProbeTrial",
+        "runGlobalCompletenessTick",
         "scheduledLiveProjectionMaximumSuid",
         "scopeIdFor",
         "selectDirectDoorbellViews",
@@ -88115,6 +89245,7 @@
       "requireServiceIdentity",
       "resolveDeliveryIdentity",
       "rotateAppend",
+      "runGlobalCompletenessTick",
       "safeWindowCeilingExceeded",
       "safeWindowCutoffSuid",
       "safeWindowMs",
@@ -88211,6 +89342,7 @@
       "requireServiceIdentity",
       "rotateAppend",
       "runG42JournalProbeTrial",
+      "runGlobalCompletenessTick",
       "scheduledLiveProjectionMaximumSuid",
       "scopeIdFor",
       "selectDirectDoorbellViews",
@@ -88266,5 +89398,5 @@
       "materializedViewId"
     ]
   },
-  "publicSurfaceHash": "1df0f8755fbd689ba7eb63a01fb40d59c41b6528d72a263ae54bd91ef07da090"
+  "publicSurfaceHash": "5ee7fd89054a25f2f5fd47f058227e31570e1130440181205b2175783c1bdf75"
 }

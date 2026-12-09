@@ -114,6 +114,32 @@ in the [result and repair matrix](#result-and-repair-matrix).
 Completeness incident ownership, evidence, closure, reopening, and audit
 retention are described in the [incident lifecycle guide](incident-lifecycle.md).
 
+### Driving completeness without cron
+
+Cron is optional for the D1/Tag runtime. A Workers for Platforms (WfP) or
+dispatch-namespace host without cron must explicitly drive
+`runGlobalCompletenessTick(env)` from `@sekiban/dcb-runtime/cloudflare`
+(also exported by `@sekiban/dcb-runtime`). It uses the configured service
+identity (`SDT_SERVICE_ID` by default), `D1`, and `TAG`. The Cloudflare
+`scheduled` handler bundles three duties: downstream stabilization, the
+completeness tick, and live-projection polling (including any configured
+safe-lane work). A no-cron host owns those duties separately; the tick runs
+only the scanner.
+
+Apply pipeline-D1 migration `0023_completeness_tick_lease.sql` **before**
+upgrading the runtime. The `serialized_dcb_completeness_tick_lease` table
+holds a per-service lease, rate-limits tick starts, and fences scanner
+publication against a lost lease or newer detector invalidation. Without
+the migration, the tick skips the scan and `scheduled` can poll only
+through the retained frontier, if any.
+
+Each successful full pass starts at sequence zero in every partition;
+its work is O(total obligations + partitions). The explicit-only rollout
+(choice B) adds no automatic queue-triggered full scan. Incremental resume
+and automatic queue-driven ticks are deferred to the follow-up for
+[#352](https://github.com/J-Tech-Japan/sekiban-dcb-ts/issues/352); the explicit
+tick does not fully resolve that issue for large or busy tenants.
+
 ## TagState rebuilds
 
 TagState is identified by service, tag, and projector. Its only rebuild source

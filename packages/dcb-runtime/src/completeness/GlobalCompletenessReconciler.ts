@@ -7,6 +7,8 @@ import {
   type GlobalCompletenessCoverage,
   type GlobalCompletenessHealthRecord,
   type GlobalCompletenessScanResult,
+  type GlobalCompletenessTickResult,
+  type GlobalCompletenessTickSkipReason,
   type SourceObligationFact,
   type SourceObligationPage,
   type SourcePartitionSnapshot,
@@ -15,6 +17,23 @@ import {
 type D1Row = Record<string, unknown>;
 
 const PAGE_SIZE = 64;
+const TICK_MIN_INTERVAL_MS = 10_000;
+// Renew before each source page so a full scan can outlast the initial TTL.
+// If one page stalls past the TTL, or the Worker dies, publication fails closed.
+const LEASE_TTL_MS = 5 * 60_000;
+const D1_NOW_MS = "CAST(unixepoch('subsec') * 1000 AS INTEGER)";
+const OWNS_LEASE = `service_id = ? AND holder_token = ? AND health_generation = ? AND expires_at > ${D1_NOW_MS}`;
+
+interface CompletenessLease {
+  readonly token: string;
+  readonly healthGeneration: number;
+}
+
+class CompletenessTickSkipped extends Error {
+  constructor(readonly reason: GlobalCompletenessTickSkipReason) {
+    super(reason);
+  }
+}
 
 interface SettledCursor {
   readonly schema: "sdt-g58-settled-frontier/v1";
@@ -35,6 +54,14 @@ function asNumber(value: unknown, name: string): number {
 
 function errorText(error: unknown): string {
   return error instanceof Error && error.message.length > 0 ? error.message : String(error);
+}
+
+function leaseStorageSkip(error: unknown): CompletenessTickSkipped {
+  return new CompletenessTickSkipped(
+    /no such table: (?:main\.)?serialized_dcb_completeness_tick_lease\b/i.test(errorText(error))
+      ? "lease_storage_missing"
+      : "lease_storage_error",
+  );
 }
 
 /**
@@ -186,6 +213,84 @@ export class GlobalCompletenessReconciler {
   ) {}
 
   async reconcile(serviceId: string, nowMs: number): Promise<GlobalCompletenessScanResult> {
+    // Keep the existing explicit reconcile API and result shape, but do not
+    // let older callers publish outside the same lease and health fence.
+    const tick = await this.runLeasedScan(serviceId, nowMs, 0);
+    return tick.ran ? tick.scan : { kind: "FAILED", error: tick.reason };
+  }
+
+  async runTick(serviceId: string): Promise<GlobalCompletenessTickResult> {
+    return this.runLeasedScan(serviceId, Date.now(), TICK_MIN_INTERVAL_MS);
+  }
+
+  private async runLeasedScan(
+    serviceId: string,
+    nowMs: number,
+    minIntervalMs: number,
+  ): Promise<GlobalCompletenessTickResult> {
+    const token = crypto.randomUUID();
+    try {
+      const lease = await this.acquireLease(serviceId, token, minIntervalMs);
+      try {
+        return { ran: true, scan: await this.scan(serviceId, nowMs, lease) };
+      } finally {
+        await this.releaseLease(serviceId, token);
+      }
+    } catch (error) {
+      if (error instanceof CompletenessTickSkipped) return { ran: false, reason: error.reason };
+      throw error;
+    }
+  }
+
+  private async releaseLease(serviceId: string, token: string): Promise<void> {
+    try {
+      await this.database.prepare(
+        `UPDATE serialized_dcb_completeness_tick_lease
+            SET holder_token = NULL, expires_at = 0
+          WHERE service_id = ? AND holder_token = ?`,
+      ).bind(serviceId, token).run();
+    } catch {
+      // An unreachable D1 releases by TTL. The token protects any successor.
+    }
+  }
+
+  private async acquireLease(serviceId: string, token: string, minIntervalMs: number): Promise<CompletenessLease> {
+    try {
+      const row = await this.database.prepare(
+        `INSERT INTO serialized_dcb_completeness_tick_lease (service_id, holder_token, expires_at, min_next_at)
+         VALUES (?, ?, ${D1_NOW_MS} + ?, ${D1_NOW_MS} + ?)
+         ON CONFLICT (service_id) DO UPDATE SET
+           holder_token = excluded.holder_token,
+           expires_at = excluded.expires_at,
+           min_next_at = excluded.min_next_at
+         WHERE (holder_token IS NULL OR expires_at <= ${D1_NOW_MS}) AND min_next_at <= ${D1_NOW_MS}
+         RETURNING health_generation`,
+      ).bind(serviceId, token, LEASE_TTL_MS, minIntervalMs).first<{ health_generation: number }>();
+      if (row !== null) return { token, healthGeneration: row.health_generation };
+      const state = await this.database.prepare(
+        `SELECT holder_token IS NOT NULL AND expires_at > ${D1_NOW_MS} AS held
+           FROM serialized_dcb_completeness_tick_lease WHERE service_id = ?`,
+      ).bind(serviceId).first<{ held: number }>();
+      throw new CompletenessTickSkipped(state?.held === 1 ? "lease_held" : "throttled");
+    } catch (error) {
+      throw error instanceof CompletenessTickSkipped ? error : leaseStorageSkip(error);
+    }
+  }
+
+  private async renewLease(serviceId: string, lease: CompletenessLease): Promise<void> {
+    try {
+      const result = await this.database.prepare(
+        `UPDATE serialized_dcb_completeness_tick_lease
+            SET expires_at = ${D1_NOW_MS} + ?
+          WHERE ${OWNS_LEASE}`,
+      ).bind(LEASE_TTL_MS, serviceId, lease.token, lease.healthGeneration).run();
+      if (result.meta.changes !== 1) throw new CompletenessTickSkipped("fence_rejected");
+    } catch (error) {
+      throw error instanceof CompletenessTickSkipped ? error : leaseStorageSkip(error);
+    }
+  }
+
+  private async scan(serviceId: string, nowMs: number, lease: CompletenessLease): Promise<GlobalCompletenessScanResult> {
     let snapshots: SourcePartitionSnapshot[];
     try {
       snapshots = await this.snapshotPartitions(serviceId);
@@ -199,7 +304,7 @@ export class GlobalCompletenessReconciler {
         eventId: null,
         eventDigest: null,
       }, nowMs).catch(() => undefined);
-      await this.writeHealth(serviceId, "FAILED", null, null, message, nowMs).catch(() => undefined);
+      await this.writeHealth(serviceId, "FAILED", null, null, message, nowMs, lease);
       return { kind: "FAILED", error: message };
     }
 
@@ -216,6 +321,7 @@ export class GlobalCompletenessReconciler {
           let afterSequence = 0;
           let finished = false;
           while (!finished) {
+            await this.renewLease(serviceId, lease);
             const page = await this.readSourcePage(source, {
               serviceId: snapshot.serviceId,
               tag: snapshot.tag,
@@ -306,12 +412,13 @@ export class GlobalCompletenessReconciler {
         // An unresolved source obligation is deliberately not a completed
         // frontier. Retaining a vector cursor here would let a later reader
         // mistake partial coverage for a successfully closed range.
-        await this.writeHealth(serviceId, "BLOCK", null, null, "source present/global receipt absent", nowMs);
+        await this.writeHealth(serviceId, "BLOCK", null, null, "source present/global receipt absent", nowMs, lease);
         return { kind: "BLOCK", partitions: snapshots, findingCount: findings };
       }
-      await this.writeHealth(serviceId, "HEALTHY", JSON.stringify(cursor), nowMs, null, nowMs);
+      await this.writeHealth(serviceId, "HEALTHY", JSON.stringify(cursor), nowMs, null, nowMs, lease);
       return { kind: "FULL", partitions: snapshots, scannedObligations: scanned };
     } catch (error) {
+      if (error instanceof CompletenessTickSkipped) throw error;
       const message = errorText(error);
       const health: GlobalCompletenessHealth = message.startsWith("source_") ? "UNKNOWN" : "FAILED";
       if (health === "FAILED") {
@@ -324,7 +431,7 @@ export class GlobalCompletenessReconciler {
           eventDigest: null,
         }, nowMs).catch(() => undefined);
       }
-      await this.writeHealth(serviceId, health, null, null, message, nowMs).catch(() => undefined);
+      await this.writeHealth(serviceId, health, null, null, message, nowMs, lease);
       return health === "UNKNOWN" ? { kind: "UNKNOWN", reason: message } : { kind: "FAILED", error: message };
     }
   }
@@ -386,7 +493,11 @@ export class GlobalCompletenessReconciler {
     const status = asString(row.status, "scanner_health.status") as GlobalCompletenessHealth;
     const lastFullScanAt = row.last_full_scan_at === null ? null : asNumber(row.last_full_scan_at, "scanner_health.last_full_scan_at");
     if (status === "HEALTHY" && (lastFullScanAt === null || nowMs - lastFullScanAt > staleAfterMs)) {
-      await this.writeHealth(serviceId, "STALE", null, lastFullScanAt, "scanner_full_scan_stale", nowMs);
+      await this.database.prepare(
+        `UPDATE serialized_dcb_completeness_scanner_health
+            SET status = 'STALE', last_error = 'scanner_full_scan_stale', updated_at = ?
+          WHERE service_id = ? AND status = 'HEALTHY' AND last_full_scan_at IS ?`,
+      ).bind(nowMs, serviceId, lastFullScanAt).run();
       return {
         serviceId,
         scannerVersion: asString(row.scanner_version, "scanner_health.scanner_version"),
@@ -651,19 +762,34 @@ export class GlobalCompletenessReconciler {
     lastFullScanAt: number | null,
     error: string | null,
     nowMs: number,
+    lease?: CompletenessLease,
   ): Promise<void> {
-    await this.database.prepare(
-      `INSERT INTO serialized_dcb_completeness_scanner_health
-         (service_id, scanner_version, status, cursor_json, last_full_scan_at, last_error, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT (service_id) DO UPDATE SET
-         scanner_version = excluded.scanner_version,
-         status = excluded.status,
-         cursor_json = COALESCE(excluded.cursor_json, serialized_dcb_completeness_scanner_health.cursor_json),
-         last_full_scan_at = COALESCE(excluded.last_full_scan_at, serialized_dcb_completeness_scanner_health.last_full_scan_at),
-         last_error = excluded.last_error,
-         updated_at = excluded.updated_at`,
-    ).bind(serviceId, this.scannerVersion, status, cursor, lastFullScanAt, error, nowMs).run();
+    const fence = lease === undefined ? "1" : `EXISTS (
+      SELECT 1 FROM serialized_dcb_completeness_tick_lease WHERE ${OWNS_LEASE}
+    )`;
+    const values = [serviceId, this.scannerVersion, status, cursor, lastFullScanAt, error, nowMs];
+    try {
+      // Check holder, expiry, and invalidation in the same SQL statement as
+      // the health write. A prior check would race detector writes/takeover.
+      const statement = this.database.prepare(
+        `INSERT INTO serialized_dcb_completeness_scanner_health
+           (service_id, scanner_version, status, cursor_json, last_full_scan_at, last_error, updated_at)
+         SELECT ?, ?, ?, ?, ?, ?, ? WHERE ${fence}
+         ON CONFLICT (service_id) DO UPDATE SET
+           scanner_version = excluded.scanner_version,
+           status = excluded.status,
+           cursor_json = COALESCE(excluded.cursor_json, serialized_dcb_completeness_scanner_health.cursor_json),
+           last_full_scan_at = COALESCE(excluded.last_full_scan_at, serialized_dcb_completeness_scanner_health.last_full_scan_at),
+           last_error = excluded.last_error,
+           updated_at = excluded.updated_at
+         RETURNING service_id`,
+      ).bind(...values, ...(lease === undefined ? [] : [serviceId, lease.token, lease.healthGeneration]));
+      const published = await statement.first<{ service_id: string }>();
+      if (lease !== undefined && published === null) throw new CompletenessTickSkipped("fence_rejected");
+    } catch (writeError) {
+      if (lease === undefined || writeError instanceof CompletenessTickSkipped) throw writeError;
+      throw new CompletenessTickSkipped("publication_failed");
+    }
   }
 }
 

@@ -168,6 +168,8 @@ export {
 } from "./downstream/Doorbell";
 export { deliveryCorrelationId } from "./downstream/DeliveryCore";
 export { GlobalCompletenessReconciler } from "./completeness/GlobalCompletenessReconciler";
+export { runGlobalCompletenessTick } from "./completeness/CompletenessTick";
+export type { GlobalCompletenessTickEnvironment, GlobalCompletenessTickOptions } from "./completeness/CompletenessTick";
 export {
   G44_HEALTH_STALE_AFTER_MS,
   G44_SCANNER_VERSION,
@@ -198,6 +200,8 @@ export type {
   GlobalCompletenessHealth,
   GlobalCompletenessHealthRecord,
   GlobalCompletenessScanResult,
+  GlobalCompletenessTickResult,
+  GlobalCompletenessTickSkipReason,
   SourceObligationFact,
   SourceObligationPage,
   SourcePartitionSnapshot,
