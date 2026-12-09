@@ -392,68 +392,65 @@ describe("SDT-G165 incremental completeness", () => {
   it("migration seed refuses malformed snapshot cursors when a prior proof exists", async () => {
     // Re-apply the 0024 seed CASE against crafted rows; expressions must stay aligned with the migration.
     const readable = `g165-seed-ok-${crypto.randomUUID()}`;
-    const malformed = `g165-seed-bad-${crypto.randomUUID()}`;
+    const missingService = `g165-seed-missing-service-${crypto.randomUUID()}`;
+    const crossService = `g165-seed-cross-${crypto.randomUUID()}`;
+    const scalarSnap = `g165-seed-scalar-${crypto.randomUUID()}`;
+    const nullTag = `g165-seed-null-tag-${crypto.randomUUID()}`;
     const junk = `g165-seed-junk-${crypto.randomUUID()}`;
     const tag = "room:g165:seed";
+    const insert = (
+      serviceId: string,
+      cursor: unknown,
+    ) => database.prepare(
+      `INSERT INTO serialized_dcb_completeness_scanner_health
+         (service_id, scanner_version, status, cursor_json, last_full_scan_at, last_error, updated_at,
+          resume_eligible, checkpoint_provenance, last_proof_refresh_at, expected_tag_domain,
+          expected_tag_domain_valid, block_class, invalidation_epoch)
+       VALUES (?, ?, 'HEALTHY', ?, 1, NULL, 1, 0, NULL, 1, '[]', 1, NULL, 0)`,
+    ).bind(serviceId, G44_SCANNER_VERSION, JSON.stringify(cursor));
     await database.batch([
-      database.prepare(
-        `INSERT INTO serialized_dcb_completeness_scanner_health
-           (service_id, scanner_version, status, cursor_json, last_full_scan_at, last_error, updated_at,
-            resume_eligible, checkpoint_provenance, last_proof_refresh_at, expected_tag_domain,
-            expected_tag_domain_valid, block_class, invalidation_epoch)
-         VALUES (?, ?, 'HEALTHY', ?, 1, NULL, 1, 0, NULL, 1, '[]', 1, NULL, 0)`,
-      ).bind(
-        readable,
-        G44_SCANNER_VERSION,
-        JSON.stringify({
-          schema: "sdt-g58-settled-frontier/v1",
-          snapshots: [{ serviceId: readable, tag, upperBoundSequence: 1 }],
-          frontierSuid: null,
-        }),
-      ),
-      database.prepare(
-        `INSERT INTO serialized_dcb_completeness_scanner_health
-           (service_id, scanner_version, status, cursor_json, last_full_scan_at, last_error, updated_at,
-            resume_eligible, checkpoint_provenance, last_proof_refresh_at, expected_tag_domain,
-            expected_tag_domain_valid, block_class, invalidation_epoch)
-         VALUES (?, ?, 'HEALTHY', ?, 1, NULL, 1, 0, NULL, 1, '[]', 1, NULL, 0)`,
-      ).bind(
-        malformed,
-        G44_SCANNER_VERSION,
-        JSON.stringify({
-          schema: "sdt-g58-settled-frontier/v1",
-          snapshots: [{ tag: "", upperBoundSequence: -1 }],
-          frontierSuid: null,
-        }),
-      ),
-      database.prepare(
-        `INSERT INTO serialized_dcb_completeness_scanner_health
-           (service_id, scanner_version, status, cursor_json, last_full_scan_at, last_error, updated_at,
-            resume_eligible, checkpoint_provenance, last_proof_refresh_at, expected_tag_domain,
-            expected_tag_domain_valid, block_class, invalidation_epoch)
-         VALUES (?, ?, 'HEALTHY', ?, 1, NULL, 1, 0, NULL, 1, '[]', 1, NULL, 0)`,
-      ).bind(
-        junk,
-        G44_SCANNER_VERSION,
-        JSON.stringify({ snapshots: [{ not: "a-tag" }] }),
-      ),
+      insert(readable, {
+        schema: "sdt-g58-settled-frontier/v1",
+        snapshots: [{ serviceId: readable, tag, upperBoundSequence: 1 }],
+        frontierSuid: null,
+      }),
+      insert(missingService, {
+        schema: "sdt-g58-settled-frontier/v1",
+        snapshots: [{ tag, upperBoundSequence: 1 }],
+        frontierSuid: null,
+      }),
+      insert(crossService, {
+        schema: "sdt-g58-settled-frontier/v1",
+        snapshots: [{ serviceId: "other-service", tag, upperBoundSequence: 1 }],
+        frontierSuid: null,
+      }),
+      insert(scalarSnap, {
+        schema: "sdt-g58-settled-frontier/v1",
+        snapshots: ["room:scalar"],
+        frontierSuid: null,
+      }),
+      insert(nullTag, {
+        schema: "sdt-g58-settled-frontier/v1",
+        snapshots: [{ serviceId: nullTag, tag: null, upperBoundSequence: 1 }],
+        frontierSuid: null,
+      }),
+      insert(junk, { snapshots: [{ not: "a-tag" }] }),
     ]);
     const seed = migrationStatements(g165Migration as string).find((sql) =>
       sql.includes("SET last_proof_refresh_at = last_full_scan_at"));
     if (seed === undefined) throw new Error("missing 0024 seed UPDATE");
-    await database.prepare(`${seed} WHERE service_id IN (?, ?, ?)`).bind(readable, malformed, junk).run();
+    const ids = [readable, missingService, crossService, scalarSnap, nullTag, junk];
+    await database.prepare(`${seed} WHERE service_id IN (${ids.map(() => "?").join(", ")})`).bind(...ids).run();
     expect(await health(readable)).toMatchObject({
       expected_tag_domain_valid: 1,
       expected_tag_domain: JSON.stringify([tag]),
     });
-    expect(await health(malformed)).toMatchObject({
-      expected_tag_domain_valid: 0,
-      expected_tag_domain: "[]",
-    });
-    expect(await health(junk)).toMatchObject({
-      expected_tag_domain_valid: 0,
-      expected_tag_domain: "[]",
-    });
+    for (const serviceId of [missingService, crossService, scalarSnap, nullTag, junk]) {
+      expect(await health(serviceId), serviceId).toMatchObject({
+        expected_tag_domain_valid: 0,
+        expected_tag_domain: "[]",
+      });
+    }
   });
 
   it("refuses full completion that would set last_full_scan_at behind a newer prior proof", async () => {

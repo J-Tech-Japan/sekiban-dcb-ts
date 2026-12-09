@@ -33,14 +33,16 @@ UPDATE serialized_dcb_completeness_scanner_health
           AND json_type(cursor_json, '$.snapshots') = 'array'
           AND NOT EXISTS (
             SELECT 1
-              FROM json_each(cursor_json, '$.snapshots')
-             WHERE json_type(value) != 'object'
-                OR json_type(value, '$.tag') != 'text'
-                OR length(json_extract(value, '$.tag')) = 0
-                OR json_type(value, '$.serviceId') != 'text'
-                OR length(json_extract(value, '$.serviceId')) = 0
-                OR json_type(value, '$.upperBoundSequence') != 'integer'
-                OR json_extract(value, '$.upperBoundSequence') < 0
+              FROM json_each(cursor_json, '$.snapshots') AS snap
+             WHERE snap.type IS NOT 'object'
+                OR json_type(snap.value, '$.tag') IS NOT 'text'
+                OR length(json_extract(snap.value, '$.tag')) = 0
+                OR json_type(snap.value, '$.serviceId') IS NOT 'text'
+                OR length(json_extract(snap.value, '$.serviceId')) = 0
+                OR json_extract(snap.value, '$.serviceId')
+                    IS NOT serialized_dcb_completeness_scanner_health.service_id
+                OR json_type(snap.value, '$.upperBoundSequence') IS NOT 'integer'
+                OR json_extract(snap.value, '$.upperBoundSequence') < 0
           )
          THEN COALESCE((
            SELECT json_group_array(tag)
@@ -61,14 +63,16 @@ UPDATE serialized_dcb_completeness_scanner_health
           AND json_type(cursor_json, '$.snapshots') = 'array'
           AND NOT EXISTS (
             SELECT 1
-              FROM json_each(cursor_json, '$.snapshots')
-             WHERE json_type(value) != 'object'
-                OR json_type(value, '$.tag') != 'text'
-                OR length(json_extract(value, '$.tag')) = 0
-                OR json_type(value, '$.serviceId') != 'text'
-                OR length(json_extract(value, '$.serviceId')) = 0
-                OR json_type(value, '$.upperBoundSequence') != 'integer'
-                OR json_extract(value, '$.upperBoundSequence') < 0
+              FROM json_each(cursor_json, '$.snapshots') AS snap
+             WHERE snap.type IS NOT 'object'
+                OR json_type(snap.value, '$.tag') IS NOT 'text'
+                OR length(json_extract(snap.value, '$.tag')) = 0
+                OR json_type(snap.value, '$.serviceId') IS NOT 'text'
+                OR length(json_extract(snap.value, '$.serviceId')) = 0
+                OR json_extract(snap.value, '$.serviceId')
+                    IS NOT serialized_dcb_completeness_scanner_health.service_id
+                OR json_type(snap.value, '$.upperBoundSequence') IS NOT 'integer'
+                OR json_extract(snap.value, '$.upperBoundSequence') < 0
           ) THEN 1
          ELSE 0
        END;
