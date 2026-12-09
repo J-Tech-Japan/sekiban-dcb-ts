@@ -253,7 +253,7 @@ must not weaken ordering, reservation/fence, or global-completeness proof obliga
 ## Running the completeness proof without cron
 
 The Cloudflare `scheduled` handler stabilizes downstream delivery, runs the
-full completeness tick, then polls live projections. If a scan ran, it
+incremental-with-fallback completeness tick, then polls live projections. If a scan ran, it
 invokes the configured pre-poll safe-lane hook first. Cron is optional.
 Workers for Platforms and other dispatch-namespace hosts without cron must
 drive these duties themselves: stabilize delivery, call
@@ -261,19 +261,34 @@ drive these duties themselves: stabilize delivery, call
 and run live-projection/safe-lane work as needed. Use the deployment's
 configured service identity with the pipeline `D1` and `TAG` bindings.
 
-Apply pipeline-D1 migration `0023_completeness_tick_lease.sql` **before**
-upgrading. A skipped tick (`ran: false`), including missing lease storage, a
+Apply pipeline-D1 migrations `0023_completeness_tick_lease.sql` and
+`0024_completeness_incremental.sql` in that order **before** upgrading. A
+skipped tick (`ran: false`), including missing lease storage, a
 peer holder, cooldown, or rejected publication, is not a `FULL` result.
-Neither it nor a non-`FULL` scan grants an unbounded live poll: use the
-retained proven frontier, or pass `maximumSuid: null` if there is none.
-An unfinished scan cannot publish HEALTHY.
+Neither it nor `INCREMENTAL`/`INCOMPLETE` grants an unbounded live poll: the
+scheduled path reloads the retained proven frontier, or uses `null` if none
+has ever been proved. An unfinished audit cannot publish HEALTHY.
 
-The tick starts each partition at sequence zero: O(total obligations +
-partitions) per full scan. This change uses choice B (explicit host drive):
-there is no new runtime Queue fallback that launches a full scan.
-Automatic queue-driven ticks and incremental resume are deferred to the
-follow-up for [#352](https://github.com/J-Tech-Japan/sekiban-dcb-ts/issues/352),
-which remains open for large or busy tenants.
+The first tick after migration performs a full audit and writes cursor v2.
+Later eligible ticks overlap the retained bound by one obligation, verify its
+event id and digest, and read only new suffix obligations. Cursor presence is
+not resume authority: FAILED, UNKNOWN, detector failure, malformed provenance,
+and contradiction BLOCK explicitly clear `resume_eligible` and the usable
+cursor while retaining the independent, union-only expected tag domain.
+Suffix-only BLOCK may retry incrementally from the last proved prefix.
+
+`last_proof_refresh_at` drives ordinary STALE (five-minute default read
+window). `last_full_scan_at` is the physical/resumable audit start, not its
+completion time. The one-hour soft window rotates source contact; after the
+24-hour hard window, reads report `audit_overdue` and cannot report SETTLED.
+Full work is partition-bounded and resumes from a ledger. Evidence older than
+24 hours expires and restarts; a tenant whose audit can never finish inside
+that window remains `INCOMPLETE`/`audit_overdue` until capacity or partition
+shape is corrected.
+
+This is still explicit host drive. WfP/no-cron hosts must continue to call
+`runGlobalCompletenessTick`; there is no DownstreamAdapter automatic tick.
+The legacy `reconcile()` API stays physical-full-only.
 
 ## Duplicate activation guarantee and rolling updates
 

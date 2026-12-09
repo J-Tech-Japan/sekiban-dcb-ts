@@ -546,11 +546,15 @@ export function createCloudflareOnlyRuntimeWorker(
       // a live projection past the last proven frontier. The source receipt
       // remains retryable, but the poll still runs so retained safe work and
       // projection liveness are not starved on a BLOCK or skipped tick.
-      const safeLane = scan === undefined
-        ? await new GlobalCompletenessReconciler(env.D1, env.TAG).readHealth(serviceId, Date.now())
+      const persistedSafeLane = scan?.kind === "FULL"
+        ? undefined
+        : await new GlobalCompletenessReconciler(env.D1, env.TAG).readHealth(serviceId, Date.now())
           .then((health) => ({ frontierSuid: health.lastSettledFrontierSuid }))
-          .catch(() => ({ frontierSuid: null }))
+          .catch(() => ({ frontierSuid: null }));
+      const hookSafeLane = scan === undefined
+        ? undefined
         : await options.beforeLiveProjectionPoll?.({ env, serviceId, scan, ctx });
+      const safeLane = hookSafeLane?.frontierSuid === undefined ? persistedSafeLane : hookSafeLane;
       await pollLiveProjections(env, {
         registry: composition.projectors,
         storeProvider,

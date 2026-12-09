@@ -179,6 +179,7 @@
     "test:determinism:guard": "node scripts/g73-determinism-guard.mjs --self-test && node scripts/g73-determinism-guard.mjs && node scripts/g73-g67-budget-mutation-runner.mjs --self-test && node scripts/g73-g67-budget-mutation-runner.mjs",
     "test:tag-sql:measurement:forced-red": "SDT_G79_INVOCATION=forced-red npm run test:tag-sql:measurement && node -e \"if (process.env.SDT_G43_FORCE_FAILURE === '1') throw new Error('SDT-G43 forced-red CI wiring proof')\"",
     "test:completeness:tick": "npm run build:packages && vitest run --config vitest.config.ts test/g164-completeness-tick.spec.ts",
+    "test:completeness:incremental": "npm run build:packages && vitest run --config vitest.config.ts test/g165-completeness-incremental.spec.ts",
     "test:global-completeness": "npm run build:packages && node scripts/g44-contract-check.mjs && node scripts/g44-contract-check.mjs --self-test && vitest run --config vitest.config.ts test/g44-global-completeness.spec.ts && node scripts/g44-atomic-mutation-runner.mjs",
     "test:incident:lifecycle": "npm run build:packages && vitest run --config vitest.config.ts test/incident-lifecycle.spec.ts",
     "test:global-completeness:forced-red": "npm run test:global-completeness && node -e \"if (process.env.SDT_G44_FORCE_FAILURE === '1') throw new Error('SDT-G44 forced-red CI wiring proof')\"",
