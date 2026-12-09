@@ -19,6 +19,8 @@ ALTER TABLE serialized_dcb_completeness_scanner_health
 -- Existing proofs receive their v1 snapshot domain, but never resume until a
 -- successful v2 full audit. A prior proof with an unreadable snapshot is kept
 -- distinguishable from the legitimate empty domain and therefore fails closed.
+-- Readable seed requires the exact v1 schema and every snapshot entry well-formed;
+-- a junk object that merely has a snapshots array must not mark the domain valid.
 UPDATE serialized_dcb_completeness_scanner_health
    SET last_proof_refresh_at = last_full_scan_at,
        resume_eligible = 0,
@@ -27,15 +29,24 @@ UPDATE serialized_dcb_completeness_scanner_health
          WHEN cursor_json IS NOT NULL
           AND json_valid(cursor_json)
           AND json_type(cursor_json) = 'object'
+          AND json_extract(cursor_json, '$.schema') = 'sdt-g58-settled-frontier/v1'
           AND json_type(cursor_json, '$.snapshots') = 'array'
+          AND NOT EXISTS (
+            SELECT 1
+              FROM json_each(cursor_json, '$.snapshots')
+             WHERE json_type(value) != 'object'
+                OR json_type(value, '$.tag') != 'text'
+                OR length(json_extract(value, '$.tag')) = 0
+                OR json_type(value, '$.serviceId') != 'text'
+                OR length(json_extract(value, '$.serviceId')) = 0
+                OR json_type(value, '$.upperBoundSequence') != 'integer'
+                OR json_extract(value, '$.upperBoundSequence') < 0
+          )
          THEN COALESCE((
            SELECT json_group_array(tag)
              FROM (
                SELECT DISTINCT json_extract(value, '$.tag') AS tag
                  FROM json_each(cursor_json, '$.snapshots')
-                WHERE json_type(value) = 'object'
-                  AND json_type(value, '$.tag') = 'text'
-                  AND length(json_extract(value, '$.tag')) > 0
                 ORDER BY tag COLLATE BINARY
              )
          ), '[]')
@@ -46,7 +57,19 @@ UPDATE serialized_dcb_completeness_scanner_health
          WHEN cursor_json IS NOT NULL
           AND json_valid(cursor_json)
           AND json_type(cursor_json) = 'object'
-          AND json_type(cursor_json, '$.snapshots') = 'array' THEN 1
+          AND json_extract(cursor_json, '$.schema') = 'sdt-g58-settled-frontier/v1'
+          AND json_type(cursor_json, '$.snapshots') = 'array'
+          AND NOT EXISTS (
+            SELECT 1
+              FROM json_each(cursor_json, '$.snapshots')
+             WHERE json_type(value) != 'object'
+                OR json_type(value, '$.tag') != 'text'
+                OR length(json_extract(value, '$.tag')) = 0
+                OR json_type(value, '$.serviceId') != 'text'
+                OR length(json_extract(value, '$.serviceId')) = 0
+                OR json_type(value, '$.upperBoundSequence') != 'integer'
+                OR json_extract(value, '$.upperBoundSequence') < 0
+          ) THEN 1
          ELSE 0
        END;
 

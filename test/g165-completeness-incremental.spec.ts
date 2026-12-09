@@ -388,4 +388,93 @@ describe("SDT-G165 incremental completeness", () => {
       "UPDATE serialized_dcb_completeness_scanner_health SET expected_tag_domain = NULL WHERE service_id = ?",
     ).bind(repairService).run()).rejects.toThrow();
   });
+
+  it("migration seed refuses malformed snapshot cursors when a prior proof exists", async () => {
+    // Re-apply the 0024 seed CASE against crafted rows; expressions must stay aligned with the migration.
+    const readable = `g165-seed-ok-${crypto.randomUUID()}`;
+    const malformed = `g165-seed-bad-${crypto.randomUUID()}`;
+    const junk = `g165-seed-junk-${crypto.randomUUID()}`;
+    const tag = "room:g165:seed";
+    await database.batch([
+      database.prepare(
+        `INSERT INTO serialized_dcb_completeness_scanner_health
+           (service_id, scanner_version, status, cursor_json, last_full_scan_at, last_error, updated_at,
+            resume_eligible, checkpoint_provenance, last_proof_refresh_at, expected_tag_domain,
+            expected_tag_domain_valid, block_class, invalidation_epoch)
+         VALUES (?, ?, 'HEALTHY', ?, 1, NULL, 1, 0, NULL, 1, '[]', 1, NULL, 0)`,
+      ).bind(
+        readable,
+        G44_SCANNER_VERSION,
+        JSON.stringify({
+          schema: "sdt-g58-settled-frontier/v1",
+          snapshots: [{ serviceId: readable, tag, upperBoundSequence: 1 }],
+          frontierSuid: null,
+        }),
+      ),
+      database.prepare(
+        `INSERT INTO serialized_dcb_completeness_scanner_health
+           (service_id, scanner_version, status, cursor_json, last_full_scan_at, last_error, updated_at,
+            resume_eligible, checkpoint_provenance, last_proof_refresh_at, expected_tag_domain,
+            expected_tag_domain_valid, block_class, invalidation_epoch)
+         VALUES (?, ?, 'HEALTHY', ?, 1, NULL, 1, 0, NULL, 1, '[]', 1, NULL, 0)`,
+      ).bind(
+        malformed,
+        G44_SCANNER_VERSION,
+        JSON.stringify({
+          schema: "sdt-g58-settled-frontier/v1",
+          snapshots: [{ tag: "", upperBoundSequence: -1 }],
+          frontierSuid: null,
+        }),
+      ),
+      database.prepare(
+        `INSERT INTO serialized_dcb_completeness_scanner_health
+           (service_id, scanner_version, status, cursor_json, last_full_scan_at, last_error, updated_at,
+            resume_eligible, checkpoint_provenance, last_proof_refresh_at, expected_tag_domain,
+            expected_tag_domain_valid, block_class, invalidation_epoch)
+         VALUES (?, ?, 'HEALTHY', ?, 1, NULL, 1, 0, NULL, 1, '[]', 1, NULL, 0)`,
+      ).bind(
+        junk,
+        G44_SCANNER_VERSION,
+        JSON.stringify({ snapshots: [{ not: "a-tag" }] }),
+      ),
+    ]);
+    const seed = migrationStatements(g165Migration as string).find((sql) =>
+      sql.includes("SET last_proof_refresh_at = last_full_scan_at"));
+    if (seed === undefined) throw new Error("missing 0024 seed UPDATE");
+    await database.prepare(`${seed} WHERE service_id IN (?, ?, ?)`).bind(readable, malformed, junk).run();
+    expect(await health(readable)).toMatchObject({
+      expected_tag_domain_valid: 1,
+      expected_tag_domain: JSON.stringify([tag]),
+    });
+    expect(await health(malformed)).toMatchObject({
+      expected_tag_domain_valid: 0,
+      expected_tag_domain: "[]",
+    });
+    expect(await health(junk)).toMatchObject({
+      expected_tag_domain_valid: 0,
+      expected_tag_domain: "[]",
+    });
+  });
+
+  it("refuses full completion that would set last_full_scan_at behind a newer prior proof", async () => {
+    const serviceId = `g165-scan-age-${crypto.randomUUID()}`;
+    const tag = "room:g165:scan-age";
+    await addObligation(serviceId, tag, 1);
+    const now = { value: 80_000 };
+    const reconciler = scanner(namespace(), now);
+    await expect(reconciler.runTick(serviceId)).resolves.toMatchObject({ ran: true, scan: { kind: "FULL" } });
+    expect(await health(serviceId)).toMatchObject({ last_full_scan_at: 80_000, status: "HEALTHY" });
+
+    await database.prepare(
+      `UPDATE serialized_dcb_completeness_scanner_health
+          SET last_full_scan_at = 90_000, resume_eligible = 0, checkpoint_provenance = NULL
+        WHERE service_id = ?`,
+    ).bind(serviceId).run();
+    await expireLease(serviceId);
+    now.value = 85_000;
+    await expect(reconciler.runTick(serviceId)).resolves.toEqual({ ran: false, reason: "fence_rejected" });
+    const after = await health(serviceId);
+    expect(after.last_full_scan_at).toBe(90_000);
+    expect(JSON.parse(String(after.cursor_json)).lastFullAuditAt).toBe(80_000);
+  });
 });

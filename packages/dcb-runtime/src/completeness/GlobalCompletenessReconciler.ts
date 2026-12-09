@@ -1145,15 +1145,23 @@ export class GlobalCompletenessReconciler {
          SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
           WHERE EXISTS (SELECT 1 FROM serialized_dcb_completeness_tick_lease WHERE ${OWNS_LEASE})
             AND COALESCE((SELECT invalidation_epoch FROM serialized_dcb_completeness_scanner_health WHERE service_id = ?), 0) = ?
-            AND (? IS NULL OR ? - ? <= ?)
+            AND (
+              ? IS NULL
+              OR (
+                ? - ? <= ?
+                AND ? >= COALESCE(
+                  (SELECT last_full_scan_at FROM serialized_dcb_completeness_scanner_health WHERE service_id = ?),
+                  ?
+                )
+              )
+            )
          ON CONFLICT (service_id) DO UPDATE SET
            scanner_version = excluded.scanner_version,
            status = excluded.status,
            cursor_json = excluded.cursor_json,
            last_full_scan_at = CASE
              WHEN excluded.last_full_scan_at IS NULL THEN serialized_dcb_completeness_scanner_health.last_full_scan_at
-             WHEN serialized_dcb_completeness_scanner_health.last_full_scan_at IS NULL THEN excluded.last_full_scan_at
-             ELSE MAX(serialized_dcb_completeness_scanner_health.last_full_scan_at, excluded.last_full_scan_at)
+             ELSE excluded.last_full_scan_at
            END,
            last_error = excluded.last_error,
            updated_at = excluded.updated_at,
@@ -1189,6 +1197,9 @@ export class GlobalCompletenessReconciler {
         input.nowMs,
         completionStart,
         HARD_AUDIT_AGE_MS,
+        completionStart,
+        serviceId,
+        completionStart,
       ).first<{ service_id: string }>();
       if (published === null) throw new CompletenessTickSkipped("fence_rejected");
       if (input.invalidating) await this.deleteLedger(serviceId);
