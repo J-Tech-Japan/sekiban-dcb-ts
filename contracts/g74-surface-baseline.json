@@ -37165,7 +37165,7 @@
             {
               "file": "dist/completeness/CompletenessTick.d.ts",
               "kind": "interface",
-              "text": "export interface GlobalCompletenessTickOptions { readonly serviceIdentityProvider?: ServiceIdentityProvider; }",
+              "text": "export interface GlobalCompletenessTickOptions { readonly serviceIdentityProvider?: ServiceIdentityProvider; readonly clock?: Readonly<{ now(): number; }>; }",
               "typeParameters": []
             }
           ],
@@ -37180,6 +37180,12 @@
               "optional": true,
               "readonly": true,
               "type": "ServiceIdentityProvider | undefined"
+            },
+            {
+              "name": "clock",
+              "optional": true,
+              "readonly": true,
+              "type": "Readonly<{ now(): number; }> | undefined"
             }
           ],
           "syntax": {
@@ -64199,7 +64205,7 @@
             {
               "file": "dist/completeness/CompletenessTick.d.ts",
               "kind": "interface",
-              "text": "export interface GlobalCompletenessTickOptions { readonly serviceIdentityProvider?: ServiceIdentityProvider; }",
+              "text": "export interface GlobalCompletenessTickOptions { readonly serviceIdentityProvider?: ServiceIdentityProvider; readonly clock?: Readonly<{ now(): number; }>; }",
               "typeParameters": []
             }
           ],
@@ -64214,6 +64220,12 @@
               "optional": true,
               "readonly": true,
               "type": "ServiceIdentityProvider | undefined"
+            },
+            {
+              "name": "clock",
+              "optional": true,
+              "readonly": true,
+              "type": "Readonly<{ now(): number; }> | undefined"
             }
           ],
           "syntax": {
@@ -89832,5 +89844,5 @@
       "materializedViewId"
     ]
   },
-  "publicSurfaceHash": "bd15ce9ebc44ad4f4bed723d7cf95fde761a9debc91065b620bae192deb84286"
+  "publicSurfaceHash": "c9e44ecc6522cc5d6244c0ba8318785e53887085bc67a7639e60ddf7f56504b4"
 }
