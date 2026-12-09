@@ -2,7 +2,27 @@
 
 ## Unreleased
 
-### @sekiban/dcb-runtime
+## @sekiban/dcb-domain 0.3.2 (matched release)
+
+These package versions are release candidates until the separate maintainer
+publish. They are not yet claimed available from npm by this prepare change.
+
+### @sekiban/dcb-core 0.3.2
+
+- Matched-set republish with no intended public API change.
+
+### @sekiban/dcb-domain 0.3.2
+
+- Matched-set republish with no intended public API change. Pins
+  `@sekiban/dcb-core` to the exact matched `0.3.2` release.
+
+### @sekiban/dcb-client 0.3.2
+
+- Matched-set republish with no intended public API change. Pins
+  `@sekiban/dcb-core` and `@sekiban/dcb-domain` to the exact matched `0.3.2`
+  release.
+
+### @sekiban/dcb-runtime 0.3.2
 
 - Make `runGlobalCompletenessTick` incremental-with-fallback after a forced v2
   full audit. Migration `0024_completeness_incremental.sql` adds independent
@@ -16,6 +36,38 @@
   Cloudflare `scheduled`. Apply pipeline-D1 migration
   `0023_completeness_tick_lease.sql` before upgrading: without it, the
   scanner does not publish and scheduled live polling stays bounded.
+- Pins `@sekiban/dcb-core` to the exact matched `0.3.2` release.
+
+### @sekiban/dcb-cloudflare 0.2.2
+
+- Matched helper republish with no intended public API change. Depends on
+  `@sekiban/dcb-runtime` `0.3.2` exactly.
+
+### @sekiban/create-dcb 0.2.2
+
+- Generated starters pin the matched set at `0.3.2` and permit
+  `@sekiban/dcb-cloudflare` from `^0.2.2`.
+- The template ships pipeline-D1 migrations
+  `0023_completeness_tick_lease.sql` and
+  `0024_completeness_incremental.sql`. Existing projects must copy or merge
+  those files and apply `0023` then `0024`; re-running the creator does not
+  update an existing project in place.
+
+### Migration from matched 0.3.1 and helper/creator 0.2.1
+
+- **Completeness tick (G164):** apply pipeline-D1 migration
+  `0023_completeness_tick_lease.sql` before upgrading. Without it, the scanner
+  does not publish and scheduled live polling stays bounded. Cloudflare invokes
+  the tick from `scheduled`; WfP and other no-cron hosts must call the exported
+  `runGlobalCompletenessTick` themselves.
+- **Incremental completeness (G165):** after `0023`, apply
+  `0024_completeness_incremental.sql`. The first v2 tick performs a forced full
+  audit; later ticks can resume incrementally with full-audit fallback. Only a
+  `FULL` result unbounds live polling; `INCREMENTAL`, `INCOMPLETE`, and skipped
+  ticks retain the proven frontier.
+- **Helper / creator:** bump compositions to helper `0.2.2`. Existing starters
+  must copy or merge the two new template migrations and apply them in order;
+  re-running the creator does not update an existing project in place.
 
 ## @sekiban/dcb-domain 0.3.1 (matched release)
 

@@ -274,7 +274,7 @@ supported import and projection procedures instead.
 
 ## Typed query authoring
 
-This surface is part of the matched `0.3.1` release candidate and is
+This surface is part of the matched `0.3.2` release candidate and is
 absent from the older `0.2.x` line.
 
 `defineQueryView`, `defineQuery`, and `defineListQuery` are authoring-time

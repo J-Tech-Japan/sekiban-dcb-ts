@@ -135,8 +135,8 @@ dry-run from packed artifacts outside the repository.
 
 The creator template carries the byte-checked copy of the shared offline
 validation core through its existing `template/` package allowlist. The
-`@sekiban/create-dcb` `0.2.1` release candidate ships that file. Its generated project pins the
-matched set at `0.3.1` and permits `@sekiban/dcb-cloudflare` from `^0.2.1`.
+`@sekiban/create-dcb` `0.2.2` release candidate ships that file. Its generated project pins the
+matched set at `0.3.2` and permits `@sekiban/dcb-cloudflare` from `^0.2.2`.
 When both move, publish the helper before the creator, using the sequence
 below. This document does not publish either package.
 
