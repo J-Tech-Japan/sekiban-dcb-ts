@@ -112,8 +112,8 @@ function assertSourceContracts(sources) {
     historyMigration,
     delivery,
   } = sources;
-  const reconcile = "const scan = await new GlobalCompletenessReconciler(env.D1, env.TAG).reconcile(serviceId, Date.now());";
-  const hook = "const safeLane = await options.beforeLiveProjectionPoll?.({ env, serviceId, scan, ctx });";
+  const reconcile = "const tick = await runGlobalCompletenessTick(env, { serviceIdentityProvider: serviceIdentity });";
+  const hook = ": await options.beforeLiveProjectionPoll?.({ env, serviceId, scan, ctx });";
   const poll = "await pollLiveProjections(env, {";
   ordered(runtime, reconcile, hook, "scheduled reconciliation and safe-lane hook");
   ordered(runtime, hook, poll, "safe-lane hook and scheduled poll");
@@ -253,7 +253,7 @@ function contractMutationResults(sources) {
   const mvLoop = "for (const materializer of fanoutMaterializers(configuredViewCount(env.G26_VIEW_COUNT))) {";
   const outcomeCall = "await notifyOutcomes(options.observer, serviceId, projectorIds, attemptedAt, results, options.maximumSuid, env);";
   const cases = [
-    ["reintroduce-BLOCK-early-return", (value) => ({ ...value, runtime: replaceOnce(value.runtime, "const safeLane = await options.beforeLiveProjectionPoll?.({ env, serviceId, scan, ctx });", "const safeLane = await options.beforeLiveProjectionPoll?.({ env, serviceId, scan, ctx });\n      if (scan.kind !== \"FULL\") return;", "BLOCK early return") })],
+    ["reintroduce-BLOCK-early-return", (value) => ({ ...value, runtime: replaceOnce(value.runtime, ": await options.beforeLiveProjectionPoll?.({ env, serviceId, scan, ctx });", ": await options.beforeLiveProjectionPoll?.({ env, serviceId, scan, ctx });\n      if (scan.kind !== \"FULL\") return;", "BLOCK early return") })],
     ["remove-scheduled-retained-frontier-fence", (value) => ({ ...value, runtime: replaceOnce(value.runtime, "maximumSuid: scheduledLiveProjectionMaximumSuid(scan, safeLane?.frontierSuid),", "maximumSuid: undefined,", "scheduled frontier") })],
     ["remove-projection-high-water-check", (value) => ({ ...value, projection: replaceOnce(value.projection, projectionFence, "if (false) {", "projection high-water fence") })],
     ["remove-observer-handoff", (value) => ({ ...value, runtime: replaceOnce(value.runtime, "observer: options.liveProjectionPollObserver,", "observer: undefined,", "observer handoff") })],

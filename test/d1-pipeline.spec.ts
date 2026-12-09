@@ -278,6 +278,7 @@ describe("SDT-G18 D1 PipelineStore", () => {
       "serialized_dcb_allocator_bindings",
       "serialized_dcb_completeness_findings",
       "serialized_dcb_completeness_scanner_health",
+      "serialized_dcb_completeness_tick_lease",
       "serialized_dcb_delivery_incidents",
       "serialized_dcb_event_arrivals",
       "serialized_dcb_g65_admission_attempts",

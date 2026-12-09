@@ -60,6 +60,19 @@ export type GlobalCompletenessScanResult =
   | Readonly<{ kind: "UNKNOWN"; reason: string }>
   | Readonly<{ kind: "FAILED"; error: string }>;
 
+export type GlobalCompletenessTickSkipReason =
+  | "bindings_missing"
+  | "lease_storage_missing"
+  | "lease_storage_error"
+  | "lease_held"
+  | "throttled"
+  | "fence_rejected"
+  | "publication_failed";
+
+export type GlobalCompletenessTickResult =
+  | Readonly<{ ran: false; reason: GlobalCompletenessTickSkipReason }>
+  | Readonly<{ ran: true; scan: GlobalCompletenessScanResult }>;
+
 export type IncidentLifecycleState =
   | "OPEN"
   | "ACKNOWLEDGED"

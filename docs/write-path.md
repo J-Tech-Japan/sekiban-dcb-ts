@@ -250,6 +250,31 @@ finish within the budget. Crash, duplicate, partial-fanout, D1-outage, and
 sustained-write cases must retain the durable outbox/Queue recovery path and
 must not weaken ordering, reservation/fence, or global-completeness proof obligations.
 
+## Running the completeness proof without cron
+
+The Cloudflare `scheduled` handler stabilizes downstream delivery, runs the
+full completeness tick, then polls live projections. If a scan ran, it
+invokes the configured pre-poll safe-lane hook first. Cron is optional.
+Workers for Platforms and other dispatch-namespace hosts without cron must
+drive these duties themselves: stabilize delivery, call
+`runGlobalCompletenessTick(env)` from `@sekiban/dcb-runtime/cloudflare`,
+and run live-projection/safe-lane work as needed. Use the deployment's
+configured service identity with the pipeline `D1` and `TAG` bindings.
+
+Apply pipeline-D1 migration `0023_completeness_tick_lease.sql` **before**
+upgrading. A skipped tick (`ran: false`), including missing lease storage, a
+peer holder, cooldown, or rejected publication, is not a `FULL` result.
+Neither it nor a non-`FULL` scan grants an unbounded live poll: use the
+retained proven frontier, or pass `maximumSuid: null` if there is none.
+An unfinished scan cannot publish HEALTHY.
+
+The tick starts each partition at sequence zero: O(total obligations +
+partitions) per full scan. This change uses choice B (explicit host drive):
+there is no new runtime Queue fallback that launches a full scan.
+Automatic queue-driven ticks and incremental resume are deferred to the
+follow-up for [#352](https://github.com/J-Tech-Japan/sekiban-dcb-ts/issues/352),
+which remains open for large or busy tenants.
+
 ## Duplicate activation guarantee and rolling updates
 
 ### Duplicate activation guarantee

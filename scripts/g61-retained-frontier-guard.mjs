@@ -11,8 +11,8 @@ const testFile = "test/g58-live-poll-advancement-repair.spec.ts";
 const oracle = "G61 AC3 regression: a non-FULL reconcile advances registered projectors through its proven frontier";
 const mutation = Object.freeze({
   label: "omit-non-full-retained-frontier",
-  from: 'return scan.kind === "FULL" ? undefined : retainedFrontierSuid ?? null;',
-  to: 'return scan.kind === "FULL" ? undefined : null;',
+  from: 'return scan?.kind === "FULL" ? undefined : retainedFrontierSuid ?? null;',
+  to: 'return scan?.kind === "FULL" ? undefined : null;',
 });
 
 function fail(message) {

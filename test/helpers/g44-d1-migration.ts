@@ -37,6 +37,8 @@ import g69MutationEvidenceMigration from "../../migrations/d1/g32/0018_g69_mutat
 import g69MutationReceiptLabelMigration from "../../migrations/d1/g32/0019_g69_mutation_receipt_label.sql?raw";
 // @ts-expect-error Vite raw migration import.
 import g69HotpathCostsMigration from "../../migrations/d1/g32/0020_g69_hotpath_costs.sql?raw";
+// @ts-expect-error Vite raw migration import.
+import g164TickLeaseMigration from "../../migrations/d1/g32/0023_completeness_tick_lease.sql?raw";
 
 function statements(database: D1Database, sql: string): D1PreparedStatement[] {
   return sql.replace(/^\s*--.*$/gm, "")
@@ -157,4 +159,13 @@ export async function applyG44D1Migration(database: D1Database): Promise<void> {
   if (!g69HotpathCostColumns.results.some((row) => row.name === "diagnostic_duration_ms")) {
     await database.batch(statements(database, g69HotpathCostsMigration as string));
   }
+  const tickLease = await database.prepare(
+    "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'serialized_dcb_completeness_tick_lease'",
+  ).first<{ name: string }>();
+  if (tickLease === null) await applyG164TickLeaseMigration(database);
+}
+
+export async function applyG164TickLeaseMigration(database: D1Database): Promise<void> {
+  // Keep the semicolon inside each trigger body; blank lines separate the statements.
+  await database.batch((g164TickLeaseMigration as string).trim().split(/;\n\n/).map((sql) => database.prepare(sql)));
 }
