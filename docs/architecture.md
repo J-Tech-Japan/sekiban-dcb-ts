@@ -126,19 +126,41 @@ completeness tick, and live-projection polling (including any configured
 safe-lane work). A no-cron host owns those duties separately; the tick runs
 only the scanner.
 
-Apply pipeline-D1 migration `0023_completeness_tick_lease.sql` **before**
-upgrading the runtime. The `serialized_dcb_completeness_tick_lease` table
+Apply pipeline-D1 migrations `0023_completeness_tick_lease.sql` and then
+`0024_completeness_incremental.sql` **before** upgrading the runtime. The
+`serialized_dcb_completeness_tick_lease` table
 holds a per-service lease, rate-limits tick starts, and fences scanner
 publication against a lost lease or newer detector invalidation. Without
-the migration, the tick skips the scan and `scheduled` can poll only
-through the retained frontier, if any.
+`0023`, the tick skips the scan. Without `0024`, it deliberately retains the
+fenced full-only compatibility path.
 
-Each successful full pass starts at sequence zero in every partition;
-its work is O(total obligations + partitions). The explicit-only rollout
-(choice B) adds no automatic queue-triggered full scan. Incremental resume
-and automatic queue-driven ticks are deferred to the follow-up for
-[#352](https://github.com/J-Tech-Japan/sekiban-dcb-ts/issues/352); the explicit
-tick does not fully resolve that issue for large or busy tenants.
+After one successful v2 full audit, the tick resumes only from a durable
+`resume_eligible` checkpoint whose provenance and scanner version match.
+Cursor bytes retained after `FAILED`, `UNKNOWN`, or contradiction `BLOCK` are
+not authority. `expected_tag_domain` is a separate union-only column;
+`invalidation_epoch` invalidates full-audit ledger evidence, while the
+existing `health_generation` remains the lease/publication fence. Global
+events, memberships, and receipts are append-only, and source partition
+watermarks are MAX-only.
+
+Steady-state work is O(partitions contacted + new obligations). Unchanged
+tags rotate through a source-bound event/digest contact after one hour. A
+physical full audit is mandatory by 24 hours; larger audits continue through
+the persisted ledger, whose `audit_started_at` is both its identity and the
+oldest evidence time written to `last_full_scan_at`. If an audit cannot finish
+within 24 hours, it expires and restarts as `INCOMPLETE`; health stays
+fail-closed (`audit_overdue`) until a full audit completes. Only `FULL` grants
+an unbounded live poll. `INCREMENTAL`, `INCOMPLETE`, failure, and skipped ticks
+use the persisted proven frontier.
+
+A migrated row with a prior proof but unreadable v1 tag snapshots is typed
+`UNKNOWN`; a full scan must not silently replace it with a smaller registry.
+Repair `expected_tag_domain` manually with a reviewed superset and mark the
+domain valid before rerunning a full audit. The runtime does not automate that
+operator decision.
+
+This remains explicit host drive: WfP/no-cron hosts still call
+`runGlobalCompletenessTick`; the downstream adapter does not auto-tick.
 
 ## TagState rebuilds
 

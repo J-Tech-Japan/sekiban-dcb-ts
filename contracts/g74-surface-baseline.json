@@ -36582,7 +36582,7 @@
             {
               "file": "dist/completeness/types.d.ts",
               "kind": "interface",
-              "text": "export interface GlobalCompletenessHealthRecord { readonly serviceId: string; readonly scannerVersion: string; readonly status: GlobalCompletenessHealth; readonly cursorJson: string | null; readonly lastSettledFrontierSuid: string | null; readonly lastFullScanAt: number | null; readonly lastError: string | null; readonly updatedAt: number; }",
+              "text": "export interface GlobalCompletenessHealthRecord { readonly serviceId: string; readonly scannerVersion: string; readonly status: GlobalCompletenessHealth; readonly cursorJson: string | null; readonly lastSettledFrontierSuid: string | null; readonly lastFullScanAt: number | null; readonly lastProofRefreshAt?: number | null; readonly lastError: string | null; readonly updatedAt: number; }",
               "typeParameters": []
             }
           ],
@@ -36629,6 +36629,12 @@
               "type": "number | null"
             },
             {
+              "name": "lastProofRefreshAt",
+              "optional": true,
+              "readonly": true,
+              "type": "number | null | undefined"
+            },
+            {
               "name": "lastError",
               "optional": false,
               "readonly": true,
@@ -36666,7 +36672,7 @@
             {
               "file": "dist/completeness/GlobalCompletenessReconciler.d.ts",
               "kind": "class",
-              "text": "export declare class GlobalCompletenessReconciler { private readonly database; private readonly tags; private readonly scannerVersion; private readonly options; constructor(database: D1Database, tags: DurableObjectNamespace, scannerVersion?: string, options?: GlobalCompletenessReconcilerOptions); reconcile(serviceId: string, nowMs: number): Promise<GlobalCompletenessScanResult>; runTick(serviceId: string): Promise<GlobalCompletenessTickResult>; private runLeasedScan; private releaseLease; private acquireLease; private renewLease; private scan; private readSourcePage; readHealth(serviceId: string, nowMs: number, staleAfterMs?: number): Promise<GlobalCompletenessHealthRecord>; coverage(serviceId: string, nowMs: number): Promise<GlobalCompletenessCoverage>; coverageForObligation(serviceId: string, tag: string, obligationSequence: number, nowMs: number): Promise<GlobalCompletenessCoverage>; recordDetectorFailure(serviceId: string, error: unknown, nowMs: number): Promise<void>; globalReceiptMatches(serviceId: string, tag: string, obligation: SourceObligationFact): Promise<boolean>; private snapshotPartitions; private assertSnapshotUniverseUnchanged; private assertStartPartitionsRetained; private assertPage; private settledFrontierAtSnapshot; private latestFindingPartitionTag; private appendObligationFinding; private appendFinding; private writeHealth; }",
+              "text": "export declare class GlobalCompletenessReconciler { private readonly database; private readonly tags; private readonly scannerVersion; private readonly options; constructor(database: D1Database, tags: DurableObjectNamespace, scannerVersion?: string, options?: GlobalCompletenessReconcilerOptions); reconcile(serviceId: string, nowMs: number): Promise<GlobalCompletenessScanResult>; runTick(serviceId: string): Promise<GlobalCompletenessTickResult>; private runLeasedScan; private hasIncrementalSchema; private releaseLease; private acquireLease; private refreshLease; private renewLease; private readStateAfterLease; private invalidateScannerVersion; private scanIncrementalOrFull; private resumeAllowed; private incrementalContacts; private scanIncremental; private scanPhysicalFull; private performPhysicalFull; private startFullAudit; private restartExpiredLedger; private continueFullAudit; private finishFullAudit; private publishIncomplete; private readLedger; private writeLedger; private deleteLedger; private positiveOption; private assertFullStartAllowed; private handleExtendedScanError; private publishInvalidHealth; private writeExtendedHealth; private walkPartition; private readSourcePage; private writeTagState; private advancedFrontier; private partitionFrontier; private settledFrontierAtSnapshot; private scanLegacyFull; private writeLegacyHealth; readHealth(serviceId: string, nowMs: number, staleAfterMs?: number): Promise<GlobalCompletenessHealthRecord>; private conditionallyMarkStale; coverage(serviceId: string, nowMs: number): Promise<GlobalCompletenessCoverage>; coverageForObligation(serviceId: string, tag: string, obligationSequence: number, nowMs: number): Promise<GlobalCompletenessCoverage>; recordDetectorFailure(serviceId: string, error: unknown, nowMs: number): Promise<void>; globalReceiptMatches(serviceId: string, tag: string, obligation: SourceObligationFact): Promise<boolean>; private snapshotPartitions; private assertSnapshotUniverseUnchanged; private assertStartPartitionsRetained; private assertNondecreasingBounds; private assertPage; private latestFindingPartitionTag; private appendObligationFinding; private appendFinding; }",
               "typeParameters": []
             }
           ],
@@ -36750,6 +36756,12 @@
               "type": "any"
             },
             {
+              "name": "hasIncrementalSchema",
+              "optional": false,
+              "readonly": false,
+              "type": "any"
+            },
+            {
               "name": "releaseLease",
               "optional": false,
               "readonly": false,
@@ -36762,13 +36774,145 @@
               "type": "any"
             },
             {
+              "name": "refreshLease",
+              "optional": false,
+              "readonly": false,
+              "type": "any"
+            },
+            {
               "name": "renewLease",
               "optional": false,
               "readonly": false,
               "type": "any"
             },
             {
-              "name": "scan",
+              "name": "readStateAfterLease",
+              "optional": false,
+              "readonly": false,
+              "type": "any"
+            },
+            {
+              "name": "invalidateScannerVersion",
+              "optional": false,
+              "readonly": false,
+              "type": "any"
+            },
+            {
+              "name": "scanIncrementalOrFull",
+              "optional": false,
+              "readonly": false,
+              "type": "any"
+            },
+            {
+              "name": "resumeAllowed",
+              "optional": false,
+              "readonly": false,
+              "type": "any"
+            },
+            {
+              "name": "incrementalContacts",
+              "optional": false,
+              "readonly": false,
+              "type": "any"
+            },
+            {
+              "name": "scanIncremental",
+              "optional": false,
+              "readonly": false,
+              "type": "any"
+            },
+            {
+              "name": "scanPhysicalFull",
+              "optional": false,
+              "readonly": false,
+              "type": "any"
+            },
+            {
+              "name": "performPhysicalFull",
+              "optional": false,
+              "readonly": false,
+              "type": "any"
+            },
+            {
+              "name": "startFullAudit",
+              "optional": false,
+              "readonly": false,
+              "type": "any"
+            },
+            {
+              "name": "restartExpiredLedger",
+              "optional": false,
+              "readonly": false,
+              "type": "any"
+            },
+            {
+              "name": "continueFullAudit",
+              "optional": false,
+              "readonly": false,
+              "type": "any"
+            },
+            {
+              "name": "finishFullAudit",
+              "optional": false,
+              "readonly": false,
+              "type": "any"
+            },
+            {
+              "name": "publishIncomplete",
+              "optional": false,
+              "readonly": false,
+              "type": "any"
+            },
+            {
+              "name": "readLedger",
+              "optional": false,
+              "readonly": false,
+              "type": "any"
+            },
+            {
+              "name": "writeLedger",
+              "optional": false,
+              "readonly": false,
+              "type": "any"
+            },
+            {
+              "name": "deleteLedger",
+              "optional": false,
+              "readonly": false,
+              "type": "any"
+            },
+            {
+              "name": "positiveOption",
+              "optional": false,
+              "readonly": false,
+              "type": "any"
+            },
+            {
+              "name": "assertFullStartAllowed",
+              "optional": false,
+              "readonly": false,
+              "type": "any"
+            },
+            {
+              "name": "handleExtendedScanError",
+              "optional": false,
+              "readonly": false,
+              "type": "any"
+            },
+            {
+              "name": "publishInvalidHealth",
+              "optional": false,
+              "readonly": false,
+              "type": "any"
+            },
+            {
+              "name": "writeExtendedHealth",
+              "optional": false,
+              "readonly": false,
+              "type": "any"
+            },
+            {
+              "name": "walkPartition",
               "optional": false,
               "readonly": false,
               "type": "any"
@@ -36780,10 +36924,52 @@
               "type": "any"
             },
             {
+              "name": "writeTagState",
+              "optional": false,
+              "readonly": false,
+              "type": "any"
+            },
+            {
+              "name": "advancedFrontier",
+              "optional": false,
+              "readonly": false,
+              "type": "any"
+            },
+            {
+              "name": "partitionFrontier",
+              "optional": false,
+              "readonly": false,
+              "type": "any"
+            },
+            {
+              "name": "settledFrontierAtSnapshot",
+              "optional": false,
+              "readonly": false,
+              "type": "any"
+            },
+            {
+              "name": "scanLegacyFull",
+              "optional": false,
+              "readonly": false,
+              "type": "any"
+            },
+            {
+              "name": "writeLegacyHealth",
+              "optional": false,
+              "readonly": false,
+              "type": "any"
+            },
+            {
               "name": "readHealth",
               "optional": false,
               "readonly": false,
               "type": "(serviceId: string, nowMs: number, staleAfterMs?: number) => Promise<GlobalCompletenessHealthRecord>"
+            },
+            {
+              "name": "conditionallyMarkStale",
+              "optional": false,
+              "readonly": false,
+              "type": "any"
             },
             {
               "name": "coverage",
@@ -36828,13 +37014,13 @@
               "type": "any"
             },
             {
-              "name": "assertPage",
+              "name": "assertNondecreasingBounds",
               "optional": false,
               "readonly": false,
               "type": "any"
             },
             {
-              "name": "settledFrontierAtSnapshot",
+              "name": "assertPage",
               "optional": false,
               "readonly": false,
               "type": "any"
@@ -36856,12 +37042,6 @@
               "optional": false,
               "readonly": false,
               "type": "any"
-            },
-            {
-              "name": "writeHealth",
-              "optional": false,
-              "readonly": false,
-              "type": "any"
             }
           ],
           "syntax": {
@@ -36873,7 +37053,7 @@
             "mapped": false,
             "unknown": true,
             "any": false,
-            "never": true,
+            "never": false,
             "uniqueSymbol": false,
             "brand": false
           }
@@ -36889,11 +37069,11 @@
             {
               "file": "dist/completeness/types.d.ts",
               "kind": "type",
-              "text": "export type GlobalCompletenessScanResult = Readonly<{ kind: \"FULL\"; partitions: readonly SourcePartitionSnapshot[]; scannedObligations: number; }> | Readonly<{ kind: \"BLOCK\"; partitions: readonly SourcePartitionSnapshot[]; findingCount: number; }> | Readonly<{ kind: \"UNKNOWN\"; reason: string; }> | Readonly<{ kind: \"FAILED\"; error: string; }>;",
+              "text": "export type GlobalCompletenessScanResult = Readonly<{ kind: \"FULL\"; partitions: readonly SourcePartitionSnapshot[]; scannedObligations: number; }> | Readonly<{ kind: \"INCREMENTAL\"; partitions: readonly SourcePartitionSnapshot[]; scannedObligations: number; }> | Readonly<{ kind: \"INCOMPLETE\"; partitions: readonly SourcePartitionSnapshot[]; scannedObligations: number; remainingPartitions: number; reason: \"full_audit_incomplete\" | \"full_audit_expired\"; }> | Readonly<{ kind: \"BLOCK\"; partitions: readonly SourcePartitionSnapshot[]; findingCount: number; }> | Readonly<{ kind: \"UNKNOWN\"; reason: string; }> | Readonly<{ kind: \"FAILED\"; error: string; }>;",
               "typeParameters": []
             }
           ],
-          "type": "Readonly<{ kind: \"FULL\"; partitions: readonly SourcePartitionSnapshot[]; scannedObligations: number; }> | Readonly<{ kind: \"BLOCK\"; partitions: readonly SourcePartitionSnapshot[]; findingCount: number; }> | Readonly<{ kind: \"UNKNOWN\"; reason: string; }> | Readonly<{ kind: \"FAILED\"; error: string; }>",
+          "type": "Readonly<{ kind: \"FULL\"; partitions: readonly SourcePartitionSnapshot[]; scannedObligations: number; }> | Readonly<{ kind: \"INCREMENTAL\"; partitions: readonly SourcePartitionSnapshot[]; scannedObligations: number; }> | Readonly<{ kind: \"INCOMPLETE\"; partitions: readonly SourcePartitionSnapshot[]; scannedObligations: number; remainingPartitions: number; reason: \"full_audit_incomplete\" | \"full_audit_expired\"; }> | Readonly<{ kind: \"BLOCK\"; partitions: readonly SourcePartitionSnapshot[]; findingCount: number; }> | Readonly<{ kind: \"UNKNOWN\"; reason: string; }> | Readonly<{ kind: \"FAILED\"; error: string; }>",
           "signatures": {
             "call": [],
             "construct": []
@@ -36903,7 +37083,7 @@
               "name": "kind",
               "optional": false,
               "readonly": false,
-              "type": "\"FAILED\" | \"UNKNOWN\" | \"BLOCK\" | \"FULL\""
+              "type": "\"FAILED\" | \"UNKNOWN\" | \"BLOCK\" | \"FULL\" | \"INCREMENTAL\" | \"INCOMPLETE\""
             }
           ],
           "syntax": {
@@ -36985,7 +37165,7 @@
             {
               "file": "dist/completeness/CompletenessTick.d.ts",
               "kind": "interface",
-              "text": "export interface GlobalCompletenessTickOptions { readonly serviceIdentityProvider?: ServiceIdentityProvider; }",
+              "text": "export interface GlobalCompletenessTickOptions { readonly serviceIdentityProvider?: ServiceIdentityProvider; readonly clock?: Readonly<{ now(): number; }>; }",
               "typeParameters": []
             }
           ],
@@ -37000,6 +37180,12 @@
               "optional": true,
               "readonly": true,
               "type": "ServiceIdentityProvider | undefined"
+            },
+            {
+              "name": "clock",
+              "optional": true,
+              "readonly": true,
+              "type": "Readonly<{ now(): number; }> | undefined"
             }
           ],
           "syntax": {
@@ -37448,6 +37634,41 @@
             "conditional": false,
             "mapped": false,
             "unknown": true,
+            "any": false,
+            "never": false,
+            "uniqueSymbol": false,
+            "brand": false
+          }
+        },
+        {
+          "name": "HARD_AUDIT_AGE_MS",
+          "namespace": {
+            "value": true,
+            "type": false,
+            "alias": true
+          },
+          "declarations": [
+            {
+              "file": "dist/completeness/types.d.ts",
+              "kind": "variable",
+              "text": "HARD_AUDIT_AGE_MS: number",
+              "typeParameters": []
+            }
+          ],
+          "type": "number",
+          "signatures": {
+            "call": [],
+            "construct": []
+          },
+          "members": [],
+          "syntax": {
+            "union": false,
+            "intersection": false,
+            "tuple": false,
+            "indexSignature": false,
+            "conditional": false,
+            "mapped": false,
+            "unknown": false,
             "any": false,
             "never": false,
             "uniqueSymbol": false,
@@ -47760,6 +47981,41 @@
           }
         },
         {
+          "name": "SOFT_AUDIT_AGE_MS",
+          "namespace": {
+            "value": true,
+            "type": false,
+            "alias": true
+          },
+          "declarations": [
+            {
+              "file": "dist/completeness/types.d.ts",
+              "kind": "variable",
+              "text": "SOFT_AUDIT_AGE_MS: number",
+              "typeParameters": []
+            }
+          ],
+          "type": "number",
+          "signatures": {
+            "call": [],
+            "construct": []
+          },
+          "members": [],
+          "syntax": {
+            "union": false,
+            "intersection": false,
+            "tuple": false,
+            "indexSignature": false,
+            "conditional": false,
+            "mapped": false,
+            "unknown": false,
+            "any": false,
+            "never": false,
+            "uniqueSymbol": false,
+            "brand": false
+          }
+        },
+        {
           "name": "SORTABLE_UNIQUE_ID_DIGITS",
           "namespace": {
             "value": true,
@@ -51257,6 +51513,7 @@
         "G44_SCANNER_VERSION",
         "GLOBAL_COMPLETENESS_INTERIM_DISPOSITION",
         "GlobalCompletenessReconciler",
+        "HARD_AUDIT_AGE_MS",
         "IDLE_EXPERIMENT_SCHEDULE_MS",
         "IncidentLifecycle",
         "IncidentLifecycleError",
@@ -51276,6 +51533,7 @@
         "RuntimeCommandRegistry",
         "SERIALIZED_COMMIT_CORRELATION_ID",
         "SERIALIZED_SEKIBAN_EXECUTOR",
+        "SOFT_AUDIT_AGE_MS",
         "SORTABLE_UNIQUE_ID_DIGITS",
         "SORTABLE_UNIQUE_ID_RANDOM_DIGITS",
         "SORTABLE_UNIQUE_ID_TICKS_DIGITS",
@@ -63364,7 +63622,7 @@
             {
               "file": "dist/completeness/types.d.ts",
               "kind": "interface",
-              "text": "export interface GlobalCompletenessHealthRecord { readonly serviceId: string; readonly scannerVersion: string; readonly status: GlobalCompletenessHealth; readonly cursorJson: string | null; readonly lastSettledFrontierSuid: string | null; readonly lastFullScanAt: number | null; readonly lastError: string | null; readonly updatedAt: number; }",
+              "text": "export interface GlobalCompletenessHealthRecord { readonly serviceId: string; readonly scannerVersion: string; readonly status: GlobalCompletenessHealth; readonly cursorJson: string | null; readonly lastSettledFrontierSuid: string | null; readonly lastFullScanAt: number | null; readonly lastProofRefreshAt?: number | null; readonly lastError: string | null; readonly updatedAt: number; }",
               "typeParameters": []
             }
           ],
@@ -63411,6 +63669,12 @@
               "type": "number | null"
             },
             {
+              "name": "lastProofRefreshAt",
+              "optional": true,
+              "readonly": true,
+              "type": "number | null | undefined"
+            },
+            {
               "name": "lastError",
               "optional": false,
               "readonly": true,
@@ -63448,7 +63712,7 @@
             {
               "file": "dist/completeness/GlobalCompletenessReconciler.d.ts",
               "kind": "class",
-              "text": "export declare class GlobalCompletenessReconciler { private readonly database; private readonly tags; private readonly scannerVersion; private readonly options; constructor(database: D1Database, tags: DurableObjectNamespace, scannerVersion?: string, options?: GlobalCompletenessReconcilerOptions); reconcile(serviceId: string, nowMs: number): Promise<GlobalCompletenessScanResult>; runTick(serviceId: string): Promise<GlobalCompletenessTickResult>; private runLeasedScan; private releaseLease; private acquireLease; private renewLease; private scan; private readSourcePage; readHealth(serviceId: string, nowMs: number, staleAfterMs?: number): Promise<GlobalCompletenessHealthRecord>; coverage(serviceId: string, nowMs: number): Promise<GlobalCompletenessCoverage>; coverageForObligation(serviceId: string, tag: string, obligationSequence: number, nowMs: number): Promise<GlobalCompletenessCoverage>; recordDetectorFailure(serviceId: string, error: unknown, nowMs: number): Promise<void>; globalReceiptMatches(serviceId: string, tag: string, obligation: SourceObligationFact): Promise<boolean>; private snapshotPartitions; private assertSnapshotUniverseUnchanged; private assertStartPartitionsRetained; private assertPage; private settledFrontierAtSnapshot; private latestFindingPartitionTag; private appendObligationFinding; private appendFinding; private writeHealth; }",
+              "text": "export declare class GlobalCompletenessReconciler { private readonly database; private readonly tags; private readonly scannerVersion; private readonly options; constructor(database: D1Database, tags: DurableObjectNamespace, scannerVersion?: string, options?: GlobalCompletenessReconcilerOptions); reconcile(serviceId: string, nowMs: number): Promise<GlobalCompletenessScanResult>; runTick(serviceId: string): Promise<GlobalCompletenessTickResult>; private runLeasedScan; private hasIncrementalSchema; private releaseLease; private acquireLease; private refreshLease; private renewLease; private readStateAfterLease; private invalidateScannerVersion; private scanIncrementalOrFull; private resumeAllowed; private incrementalContacts; private scanIncremental; private scanPhysicalFull; private performPhysicalFull; private startFullAudit; private restartExpiredLedger; private continueFullAudit; private finishFullAudit; private publishIncomplete; private readLedger; private writeLedger; private deleteLedger; private positiveOption; private assertFullStartAllowed; private handleExtendedScanError; private publishInvalidHealth; private writeExtendedHealth; private walkPartition; private readSourcePage; private writeTagState; private advancedFrontier; private partitionFrontier; private settledFrontierAtSnapshot; private scanLegacyFull; private writeLegacyHealth; readHealth(serviceId: string, nowMs: number, staleAfterMs?: number): Promise<GlobalCompletenessHealthRecord>; private conditionallyMarkStale; coverage(serviceId: string, nowMs: number): Promise<GlobalCompletenessCoverage>; coverageForObligation(serviceId: string, tag: string, obligationSequence: number, nowMs: number): Promise<GlobalCompletenessCoverage>; recordDetectorFailure(serviceId: string, error: unknown, nowMs: number): Promise<void>; globalReceiptMatches(serviceId: string, tag: string, obligation: SourceObligationFact): Promise<boolean>; private snapshotPartitions; private assertSnapshotUniverseUnchanged; private assertStartPartitionsRetained; private assertNondecreasingBounds; private assertPage; private latestFindingPartitionTag; private appendObligationFinding; private appendFinding; }",
               "typeParameters": []
             }
           ],
@@ -63532,6 +63796,12 @@
               "type": "any"
             },
             {
+              "name": "hasIncrementalSchema",
+              "optional": false,
+              "readonly": false,
+              "type": "any"
+            },
+            {
               "name": "releaseLease",
               "optional": false,
               "readonly": false,
@@ -63544,13 +63814,145 @@
               "type": "any"
             },
             {
+              "name": "refreshLease",
+              "optional": false,
+              "readonly": false,
+              "type": "any"
+            },
+            {
               "name": "renewLease",
               "optional": false,
               "readonly": false,
               "type": "any"
             },
             {
-              "name": "scan",
+              "name": "readStateAfterLease",
+              "optional": false,
+              "readonly": false,
+              "type": "any"
+            },
+            {
+              "name": "invalidateScannerVersion",
+              "optional": false,
+              "readonly": false,
+              "type": "any"
+            },
+            {
+              "name": "scanIncrementalOrFull",
+              "optional": false,
+              "readonly": false,
+              "type": "any"
+            },
+            {
+              "name": "resumeAllowed",
+              "optional": false,
+              "readonly": false,
+              "type": "any"
+            },
+            {
+              "name": "incrementalContacts",
+              "optional": false,
+              "readonly": false,
+              "type": "any"
+            },
+            {
+              "name": "scanIncremental",
+              "optional": false,
+              "readonly": false,
+              "type": "any"
+            },
+            {
+              "name": "scanPhysicalFull",
+              "optional": false,
+              "readonly": false,
+              "type": "any"
+            },
+            {
+              "name": "performPhysicalFull",
+              "optional": false,
+              "readonly": false,
+              "type": "any"
+            },
+            {
+              "name": "startFullAudit",
+              "optional": false,
+              "readonly": false,
+              "type": "any"
+            },
+            {
+              "name": "restartExpiredLedger",
+              "optional": false,
+              "readonly": false,
+              "type": "any"
+            },
+            {
+              "name": "continueFullAudit",
+              "optional": false,
+              "readonly": false,
+              "type": "any"
+            },
+            {
+              "name": "finishFullAudit",
+              "optional": false,
+              "readonly": false,
+              "type": "any"
+            },
+            {
+              "name": "publishIncomplete",
+              "optional": false,
+              "readonly": false,
+              "type": "any"
+            },
+            {
+              "name": "readLedger",
+              "optional": false,
+              "readonly": false,
+              "type": "any"
+            },
+            {
+              "name": "writeLedger",
+              "optional": false,
+              "readonly": false,
+              "type": "any"
+            },
+            {
+              "name": "deleteLedger",
+              "optional": false,
+              "readonly": false,
+              "type": "any"
+            },
+            {
+              "name": "positiveOption",
+              "optional": false,
+              "readonly": false,
+              "type": "any"
+            },
+            {
+              "name": "assertFullStartAllowed",
+              "optional": false,
+              "readonly": false,
+              "type": "any"
+            },
+            {
+              "name": "handleExtendedScanError",
+              "optional": false,
+              "readonly": false,
+              "type": "any"
+            },
+            {
+              "name": "publishInvalidHealth",
+              "optional": false,
+              "readonly": false,
+              "type": "any"
+            },
+            {
+              "name": "writeExtendedHealth",
+              "optional": false,
+              "readonly": false,
+              "type": "any"
+            },
+            {
+              "name": "walkPartition",
               "optional": false,
               "readonly": false,
               "type": "any"
@@ -63562,10 +63964,52 @@
               "type": "any"
             },
             {
+              "name": "writeTagState",
+              "optional": false,
+              "readonly": false,
+              "type": "any"
+            },
+            {
+              "name": "advancedFrontier",
+              "optional": false,
+              "readonly": false,
+              "type": "any"
+            },
+            {
+              "name": "partitionFrontier",
+              "optional": false,
+              "readonly": false,
+              "type": "any"
+            },
+            {
+              "name": "settledFrontierAtSnapshot",
+              "optional": false,
+              "readonly": false,
+              "type": "any"
+            },
+            {
+              "name": "scanLegacyFull",
+              "optional": false,
+              "readonly": false,
+              "type": "any"
+            },
+            {
+              "name": "writeLegacyHealth",
+              "optional": false,
+              "readonly": false,
+              "type": "any"
+            },
+            {
               "name": "readHealth",
               "optional": false,
               "readonly": false,
               "type": "(serviceId: string, nowMs: number, staleAfterMs?: number) => Promise<GlobalCompletenessHealthRecord>"
+            },
+            {
+              "name": "conditionallyMarkStale",
+              "optional": false,
+              "readonly": false,
+              "type": "any"
             },
             {
               "name": "coverage",
@@ -63610,13 +64054,13 @@
               "type": "any"
             },
             {
-              "name": "assertPage",
+              "name": "assertNondecreasingBounds",
               "optional": false,
               "readonly": false,
               "type": "any"
             },
             {
-              "name": "settledFrontierAtSnapshot",
+              "name": "assertPage",
               "optional": false,
               "readonly": false,
               "type": "any"
@@ -63638,12 +64082,6 @@
               "optional": false,
               "readonly": false,
               "type": "any"
-            },
-            {
-              "name": "writeHealth",
-              "optional": false,
-              "readonly": false,
-              "type": "any"
             }
           ],
           "syntax": {
@@ -63655,7 +64093,7 @@
             "mapped": false,
             "unknown": true,
             "any": false,
-            "never": true,
+            "never": false,
             "uniqueSymbol": false,
             "brand": false
           }
@@ -63671,11 +64109,11 @@
             {
               "file": "dist/completeness/types.d.ts",
               "kind": "type",
-              "text": "export type GlobalCompletenessScanResult = Readonly<{ kind: \"FULL\"; partitions: readonly SourcePartitionSnapshot[]; scannedObligations: number; }> | Readonly<{ kind: \"BLOCK\"; partitions: readonly SourcePartitionSnapshot[]; findingCount: number; }> | Readonly<{ kind: \"UNKNOWN\"; reason: string; }> | Readonly<{ kind: \"FAILED\"; error: string; }>;",
+              "text": "export type GlobalCompletenessScanResult = Readonly<{ kind: \"FULL\"; partitions: readonly SourcePartitionSnapshot[]; scannedObligations: number; }> | Readonly<{ kind: \"INCREMENTAL\"; partitions: readonly SourcePartitionSnapshot[]; scannedObligations: number; }> | Readonly<{ kind: \"INCOMPLETE\"; partitions: readonly SourcePartitionSnapshot[]; scannedObligations: number; remainingPartitions: number; reason: \"full_audit_incomplete\" | \"full_audit_expired\"; }> | Readonly<{ kind: \"BLOCK\"; partitions: readonly SourcePartitionSnapshot[]; findingCount: number; }> | Readonly<{ kind: \"UNKNOWN\"; reason: string; }> | Readonly<{ kind: \"FAILED\"; error: string; }>;",
               "typeParameters": []
             }
           ],
-          "type": "Readonly<{ kind: \"FULL\"; partitions: readonly SourcePartitionSnapshot[]; scannedObligations: number; }> | Readonly<{ kind: \"BLOCK\"; partitions: readonly SourcePartitionSnapshot[]; findingCount: number; }> | Readonly<{ kind: \"UNKNOWN\"; reason: string; }> | Readonly<{ kind: \"FAILED\"; error: string; }>",
+          "type": "Readonly<{ kind: \"FULL\"; partitions: readonly SourcePartitionSnapshot[]; scannedObligations: number; }> | Readonly<{ kind: \"INCREMENTAL\"; partitions: readonly SourcePartitionSnapshot[]; scannedObligations: number; }> | Readonly<{ kind: \"INCOMPLETE\"; partitions: readonly SourcePartitionSnapshot[]; scannedObligations: number; remainingPartitions: number; reason: \"full_audit_incomplete\" | \"full_audit_expired\"; }> | Readonly<{ kind: \"BLOCK\"; partitions: readonly SourcePartitionSnapshot[]; findingCount: number; }> | Readonly<{ kind: \"UNKNOWN\"; reason: string; }> | Readonly<{ kind: \"FAILED\"; error: string; }>",
           "signatures": {
             "call": [],
             "construct": []
@@ -63685,7 +64123,7 @@
               "name": "kind",
               "optional": false,
               "readonly": false,
-              "type": "\"FAILED\" | \"UNKNOWN\" | \"BLOCK\" | \"FULL\""
+              "type": "\"FAILED\" | \"UNKNOWN\" | \"BLOCK\" | \"FULL\" | \"INCREMENTAL\" | \"INCOMPLETE\""
             }
           ],
           "syntax": {
@@ -63767,7 +64205,7 @@
             {
               "file": "dist/completeness/CompletenessTick.d.ts",
               "kind": "interface",
-              "text": "export interface GlobalCompletenessTickOptions { readonly serviceIdentityProvider?: ServiceIdentityProvider; }",
+              "text": "export interface GlobalCompletenessTickOptions { readonly serviceIdentityProvider?: ServiceIdentityProvider; readonly clock?: Readonly<{ now(): number; }>; }",
               "typeParameters": []
             }
           ],
@@ -63782,6 +64220,12 @@
               "optional": true,
               "readonly": true,
               "type": "ServiceIdentityProvider | undefined"
+            },
+            {
+              "name": "clock",
+              "optional": true,
+              "readonly": true,
+              "type": "Readonly<{ now(): number; }> | undefined"
             }
           ],
           "syntax": {
@@ -88076,7 +88520,7 @@
       "file": "dist/completeness/GlobalCompletenessReconciler.d.ts",
       "name": "GlobalCompletenessReconcilerOptions",
       "kind": "interface",
-      "text": "export interface GlobalCompletenessReconcilerOptions { readonly globalReceiptMatcher?: (serviceId: string, tag: string, obligation: SourceObligationFact) => Promise<boolean>; }"
+      "text": "export interface GlobalCompletenessReconcilerOptions { readonly globalReceiptMatcher?: (serviceId: string, tag: string, obligation: SourceObligationFact) => Promise<boolean>; readonly clock?: Readonly<{ now(): number; }>; readonly fullAuditPartitionBudget?: number; readonly contactBudget?: number; }"
     },
     {
       "package": "@sekiban/dcb-runtime",
@@ -89141,6 +89585,7 @@
       "G44_SCANNER_VERSION",
       "GLOBAL_COMPLETENESS_INTERIM_DISPOSITION",
       "GlobalCompletenessReconciler",
+      "HARD_AUDIT_AGE_MS",
       "IDLE_EXPERIMENT_SCHEDULE_MS",
       "IncidentLifecycle",
       "IncidentLifecycleError",
@@ -89160,6 +89605,7 @@
       "RuntimeCommandRegistry",
       "SERIALIZED_COMMIT_CORRELATION_ID",
       "SERIALIZED_SEKIBAN_EXECUTOR",
+      "SOFT_AUDIT_AGE_MS",
       "SORTABLE_UNIQUE_ID_DIGITS",
       "SORTABLE_UNIQUE_ID_RANDOM_DIGITS",
       "SORTABLE_UNIQUE_ID_TICKS_DIGITS",
@@ -89398,5 +89844,5 @@
       "materializedViewId"
     ]
   },
-  "publicSurfaceHash": "5ee7fd89054a25f2f5fd47f058227e31570e1130440181205b2175783c1bdf75"
+  "publicSurfaceHash": "c9e44ecc6522cc5d6244c0ba8318785e53887085bc67a7639e60ddf7f56504b4"
 }

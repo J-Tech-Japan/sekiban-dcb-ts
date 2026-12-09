@@ -4,6 +4,14 @@
 
 ### @sekiban/dcb-runtime
 
+- Make `runGlobalCompletenessTick` incremental-with-fallback after a forced v2
+  full audit. Migration `0024_completeness_incremental.sql` adds independent
+  resume eligibility, a union-only expected tag domain, proof-refresh and
+  hard-audit clocks, append-only proof guards, and a resumable full-audit
+  ledger. Only `FULL` unbounds live polling; `INCREMENTAL`, `INCOMPLETE`, and
+  skipped ticks retain the proven frontier. Apply `0023` then `0024` before
+  upgrade. WfP/no-cron hosts must still call the exported tick; adapter
+  auto-tick remains deferred.
 - Export `runGlobalCompletenessTick` for no-cron hosts and use it in
   Cloudflare `scheduled`. Apply pipeline-D1 migration
   `0023_completeness_tick_lease.sql` before upgrading: without it, the

@@ -172,6 +172,8 @@ export { runGlobalCompletenessTick } from "./completeness/CompletenessTick";
 export type { GlobalCompletenessTickEnvironment, GlobalCompletenessTickOptions } from "./completeness/CompletenessTick";
 export {
   G44_HEALTH_STALE_AFTER_MS,
+  HARD_AUDIT_AGE_MS,
+  SOFT_AUDIT_AGE_MS,
   G44_SCANNER_VERSION,
   GLOBAL_COMPLETENESS_INTERIM_DISPOSITION,
 } from "./completeness/types";

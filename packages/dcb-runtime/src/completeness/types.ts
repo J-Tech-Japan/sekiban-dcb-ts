@@ -18,12 +18,20 @@ export interface GlobalCompletenessHealthRecord {
    */
   readonly lastSettledFrontierSuid: string | null;
   readonly lastFullScanAt: number | null;
+  /** Last successful proof refresh (full or incremental). */
+  readonly lastProofRefreshAt?: number | null;
   readonly lastError: string | null;
   readonly updatedAt: number;
 }
 
 /** A deliberately conservative liveness bound for an otherwise idle scanner. */
 export const G44_HEALTH_STALE_AFTER_MS = 5 * 60_000;
+
+/** A full source audit is mandatory once its oldest evidence is 24 hours old. */
+export const HARD_AUDIT_AGE_MS = 24 * 60 * 60_000;
+
+/** Rotate source contacts after one hour; a full audit is preferred if rotation cannot fit. */
+export const SOFT_AUDIT_AGE_MS = 60 * 60_000;
 
 /** A vector cursor component: local obligation sequence is only tag-local. */
 export interface SourcePartitionSnapshot {
@@ -56,6 +64,14 @@ export interface SourceObligationPage {
 
 export type GlobalCompletenessScanResult =
   | Readonly<{ kind: "FULL"; partitions: readonly SourcePartitionSnapshot[]; scannedObligations: number }>
+  | Readonly<{ kind: "INCREMENTAL"; partitions: readonly SourcePartitionSnapshot[]; scannedObligations: number }>
+  | Readonly<{
+    kind: "INCOMPLETE";
+    partitions: readonly SourcePartitionSnapshot[];
+    scannedObligations: number;
+    remainingPartitions: number;
+    reason: "full_audit_incomplete" | "full_audit_expired";
+  }>
   | Readonly<{ kind: "BLOCK"; partitions: readonly SourcePartitionSnapshot[]; findingCount: number }>
   | Readonly<{ kind: "UNKNOWN"; reason: string }>
   | Readonly<{ kind: "FAILED"; error: string }>;
