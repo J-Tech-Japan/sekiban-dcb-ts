@@ -126,6 +126,21 @@ completeness tick, and live-projection polling (including any configured
 safe-lane work). A no-cron host owns those duties separately; the tick runs
 only the scanner.
 
+Do not run the full `scheduled()` handler once per Queue batch. That call
+runs downstream stabilization, the completeness tick, a health read, and
+live-projection polling. A retry storm repeats the D1 and CPU cost. Call
+`runGlobalCompletenessTick` on a bounded timer, and keep delivery on
+`coverageForObligation`. Optional `contactBudget` and
+`fullAuditPartitionBudget` default to 16. A larger budget does more D1 and
+Tag work in that tick.
+
+A new tag outside the retained cursor stays BLOCK until the full audit
+finishes, one tick for each budget-sized group of partitions. A Queue
+consumer with `max_retries` of 3 can still dead-letter those new
+obligations. Obligations already inside the retained cursor can stay
+SETTLED on `coverageForObligation` while the audit is incomplete.
+`coverage()` stays BLOCK until the audit publishes HEALTHY.
+
 Apply pipeline-D1 migrations `0023_completeness_tick_lease.sql` and then
 `0024_completeness_incremental.sql` **before** upgrading the runtime. The
 `serialized_dcb_completeness_tick_lease` table

@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### @sekiban/dcb-runtime
+
+- Keep `coverageForObligation` SETTLED for an obligation inside the retained
+  v2 cursor while health is `STALE` with `full_audit_incomplete`, the
+  in-flight ledger scanner version is marked `+below-bound-v1`, and both
+  the hard-audit age and the five-minute freshness window still hold.
+  `coverage()` stays BLOCK until the audit finishes HEALTHY. A missing
+  receipt, or a changed event id or digest, at or below that bound revokes
+  the cursor before the ledger advances. `runGlobalCompletenessTick` accepts
+  optional `contactBudget` and `fullAuditPartitionBudget` (defaults 16 and
+  16). Call that tick on a bounded timer. Do not drive `scheduled()` once
+  per Queue batch. New tags outside the cursor stay BLOCK until the audit
+  completes.
+
 ## @sekiban/dcb-domain 0.3.2 (matched release)
 
 These package versions are release candidates until the separate maintainer
