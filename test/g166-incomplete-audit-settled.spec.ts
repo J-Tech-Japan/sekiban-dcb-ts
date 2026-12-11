@@ -379,6 +379,9 @@ describe("SDT-G166 incomplete audit settled cursor", () => {
     });
     expect((await health(serviceId)).cursor_json).not.toBeNull();
 
+    // Advance the tick clock past freshness while updated_at stays 0 so E must
+    // still revoke under A.2-only eligibility (not A's freshness fence).
+    now.value = 61_000 + G44_HEALTH_STALE_AFTER_MS + 1;
     await expireLease(serviceId);
     const blocked = scanner(now, {
       contactBudget: 1,
