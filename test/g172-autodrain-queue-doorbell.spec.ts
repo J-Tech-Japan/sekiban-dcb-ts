@@ -152,7 +152,7 @@ describe("g172 AUTO_DRAIN Queue-bound doorbell fail-fast does not hot-rearm", ()
       runtime.env.DIRECT_DOORBELL_DEGRADATION = "fail-fast";
       delete runtime.env.DOWNSTREAM_DOORBELL;
       runtime.env.DOWNSTREAM_QUEUE = {
-        send: async (row) => {
+        send: async (row: DownstreamOutboxMessage) => {
           sent.push(row.eventId);
         },
       } as unknown as Queue<DownstreamOutboxMessage>;
@@ -187,7 +187,7 @@ describe("g172 AUTO_DRAIN Queue-bound doorbell fail-fast does not hot-rearm", ()
       runtime.env.DIRECT_DOORBELL_DEGRADATION = "not-a-valid-mode";
       delete runtime.env.DOWNSTREAM_DOORBELL;
       runtime.env.DOWNSTREAM_QUEUE = {
-        send: async (row) => {
+        send: async (row: DownstreamOutboxMessage) => {
           sent.push(row.eventId);
         },
       } as unknown as Queue<DownstreamOutboxMessage>;
@@ -220,13 +220,13 @@ describe("g172 AUTO_DRAIN Queue-bound doorbell fail-fast does not hot-rearm", ()
       runtime.env.DIRECT_DOORBELL_ALLOWED_VIEWS = "ReservationProjector";
       runtime.env.DIRECT_DOORBELL_DEGRADATION = "queued-degraded";
       runtime.env.DOWNSTREAM_DOORBELL = {
-        deliver: async (row) => {
+        deliver: async (row: DownstreamOutboxMessage) => {
           delivered.push(row.eventId);
           return { correlationId: "g172" };
         },
       };
       runtime.env.DOWNSTREAM_QUEUE = {
-        send: async (row) => {
+        send: async (row: DownstreamOutboxMessage) => {
           sent.push(row.eventId);
         },
       } as unknown as Queue<DownstreamOutboxMessage>;
