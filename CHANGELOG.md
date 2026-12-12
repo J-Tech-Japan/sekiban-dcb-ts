@@ -4,6 +4,14 @@
 
 ### @sekiban/dcb-runtime
 
+- A finished full audit publishes `BLOCK` with `block_class=suffix` and keeps
+  the completeness cursor only when both gates hold. Either the ledger
+  scanner version equals the marked below-bound version, or the scan is the
+  single-call physical full. The health row still has retained authority.
+  The audit must have checked receipts at or below that bound. Unmarked
+  ledgers still clear the cursor as a contradiction. A marked ledger without
+  retained authority does the same. A missing receipt at or below the
+  retained bound still clears the cursor.
 - With `AUTO_DRAIN_OUTBOX=true`, a Tag outbox claim stamps `enqueued_at` once
   and sets `next_attempt_at` to now plus `min(60s, 1s + age since that
   stamp)`. On-time reclaim waits 1s, then 2s, 4s, 8s, and doubles until

@@ -163,7 +163,17 @@ fenced full-only compatibility path.
 After one successful v2 full audit, the tick resumes only from a durable
 `resume_eligible` checkpoint whose provenance and scanner version match.
 Cursor bytes retained after `FAILED`, `UNKNOWN`, or contradiction `BLOCK` are
-not authority. `expected_tag_domain` is a separate union-only column;
+not authority. A finished full audit can also publish `BLOCK` with
+`block_class` `suffix` and keep the checkpoint. That publication requires a
+walk that checked receipts at or below the retained bound, and a health row
+that still has retained authority. The check is present on a ledger whose
+`scanner_version` equals the marked below-bound version. It is also present
+on the single-call physical full scan. `resume_eligible` stays true. The
+cursor, last full scan time, and checkpoint provenance stay in place. An
+unmarked ledger still publishes a contradiction and clears the cursor. A
+marked ledger without retained authority does the same. A missing receipt at
+or below the retained bound still clears the cursor. `expected_tag_domain`
+is a separate union-only column;
 `invalidation_epoch` invalidates full-audit ledger evidence, while the
 existing `health_generation` remains the lease/publication fence. Global
 events, memberships, and receipts are append-only, and source partition

@@ -181,6 +181,7 @@
     "test:completeness:tick": "npm run build:packages && vitest run --config vitest.config.ts test/g164-completeness-tick.spec.ts",
     "test:completeness:incremental": "npm run build:packages && vitest run --config vitest.config.ts test/g165-completeness-incremental.spec.ts",
     "test:completeness:incomplete-settled": "npm run build:packages && vitest run --config vitest.config.ts test/g166-incomplete-audit-settled.spec.ts",
+    "test:completeness:g168-suffix": "npm run build:packages && vitest run --config vitest.config.ts test/g168-finish-full-audit-suffix.spec.ts",
     "test:outbox:drain-backoff": "npm run build:packages && vitest run --config vitest.config.ts test/g167-outbox-drain-backoff.spec.ts",
     "test:global-completeness": "npm run build:packages && node scripts/g44-contract-check.mjs && node scripts/g44-contract-check.mjs --self-test && vitest run --config vitest.config.ts test/g44-global-completeness.spec.ts && node scripts/g44-atomic-mutation-runner.mjs",
     "test:incident:lifecycle": "npm run build:packages && vitest run --config vitest.config.ts test/incident-lifecycle.spec.ts",

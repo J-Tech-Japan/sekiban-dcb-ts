@@ -771,7 +771,19 @@ export class GlobalCompletenessReconciler {
         scanned += walked.scannedObligations;
         findings += walked.findingCount;
       }
-      return this.finishFullAudit(serviceId, snapshots, completed, scanned, findings, auditStartedAt, lease, state, auditStartedAt);
+      const belowBoundChecked = true;
+      return this.finishFullAudit(
+        serviceId,
+        snapshots,
+        completed,
+        scanned,
+        findings,
+        auditStartedAt,
+        lease,
+        state,
+        auditStartedAt,
+        belowBoundChecked,
+      );
     } catch (error) {
       if (error instanceof CompletenessTickSkipped) throw error;
       return this.handleExtendedScanError(serviceId, snapshots, state, lease, error, auditStartedAt);
@@ -900,6 +912,7 @@ export class GlobalCompletenessReconciler {
           reason: "full_audit_incomplete",
         };
       }
+      const belowBoundChecked = ledger.scannerVersion === markedLedgerScannerVersion(this.scannerVersion);
       return this.finishFullAudit(
         serviceId,
         ledger.snapshots,
@@ -910,6 +923,7 @@ export class GlobalCompletenessReconciler {
         lease,
         state,
         nowMs,
+        belowBoundChecked,
       );
     } catch (error) {
       if (error instanceof CompletenessTickSkipped) throw error;
@@ -927,6 +941,7 @@ export class GlobalCompletenessReconciler {
     lease: CompletenessLease,
     state: ExtendedHealthState,
     nowMs: number,
+    belowBoundChecked: boolean,
   ): Promise<GlobalCompletenessScanResult> {
     const end = await this.snapshotPartitions(serviceId);
     this.assertStartPartitionsRetained(snapshots, end);
@@ -935,6 +950,37 @@ export class GlobalCompletenessReconciler {
       throw new ProofContradiction("expected_tag_domain_missing_from_full_start");
     }
     if (findings > 0) {
+      const retainedAuthority = retainedAuthorityCursor(this.scannerVersion, {
+        resumeEligible: state.resumeEligible,
+        checkpointProvenance: state.checkpointProvenance,
+        healthScannerVersion: state.scannerVersion,
+        expectedTagDomainValid: state.expectedTagDomainValid,
+        cursorJson: state.cursorJson,
+      });
+      if (belowBoundChecked && retainedAuthority !== null) {
+        const domain = unionTags(state.expectedTagDomain, snapshots.map((snapshot) => snapshot.tag));
+        const priorByTag = new Map(retainedAuthority.tags.map((tag) => [tag.tag, tag]));
+        await this.writeExtendedHealth(serviceId, state, lease, {
+          status: "BLOCK",
+          cursorJson: state.cursorJson,
+          lastFullScanAt: state.lastFullScanAt,
+          lastProofRefreshAt: state.lastProofRefreshAt,
+          error: "source present/global receipt absent in full-audit suffix",
+          resumeEligible: true,
+          checkpointProvenance: state.checkpointProvenance,
+          expectedTagDomain: domain,
+          expectedTagDomainValid: true,
+          blockClass: "suffix",
+          invalidating: false,
+          nowMs,
+          completionAuditStartedAt: auditStartedAt,
+        });
+        await this.deleteLedger(serviceId);
+        for (const tag of completedTags) {
+          await this.writeTagState(serviceId, priorByTag.get(tag.tag) ?? tag, nowMs, "suffix");
+        }
+        return { kind: "BLOCK", partitions: snapshots, findingCount: findings };
+      }
       await this.publishInvalidHealth(
         serviceId,
         state,
