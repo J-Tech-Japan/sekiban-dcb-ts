@@ -210,7 +210,12 @@ sets `attempt_count` with `CASE WHEN last_error IS NULL THEN 1 ELSE
 attempt_count + 1 END`. The row becomes `poison` at count 3. That failure
 retry waits a flat 1s. Claims and successful sends do not change
 `attempt_count`. The alarm ignores pending outbox dues unless auto-drain is
-exactly `"true"` (#343).
+exactly `"true"` **and** a usable delivery transport is present: a
+`DOWNSTREAM_QUEUE` binding, or a ready direct doorbell plus
+`DOWNSTREAM_DOORBELL` (#343, #348). Drain-off or transport-less deployments
+keep obligations durable and scannable but do not re-arm from those dues.
+After transport is restored, idle obligations resume on the next write/re-arm
+or an explicit drain.
 
 The direct unsafe lane never advances a safe checkpoint. Global-completeness
 coverage and the SAFE fence remain unchanged: a missing or unproven source
