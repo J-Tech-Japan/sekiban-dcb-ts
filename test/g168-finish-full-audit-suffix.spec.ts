@@ -139,7 +139,7 @@ async function tagStates(serviceId: string): Promise<ReadonlyArray<{
 }
 
 function aboveBoundGap(tag: string): GlobalCompletenessReconcilerOptions["globalReceiptMatcher"] {
-  return (_serviceId, partition, obligation) => !(partition === tag && obligation.obligationSequence === 2);
+  return async (_serviceId, partition, obligation) => !(partition === tag && obligation.obligationSequence === 2);
 }
 
 async function prove(serviceId: string, tags: readonly string[], at: number): Promise<{ value: number }> {
@@ -364,7 +364,7 @@ describe("SDT-G168 finishFullAudit suffix", () => {
     now.value = 61_000;
     const blocked = scanner(now, {
       contactBudget: 1,
-      globalReceiptMatcher: (_serviceId, tag, obligation) =>
+      globalReceiptMatcher: async (_serviceId, tag, obligation) =>
         !(tag === tagA && obligation.obligationSequence <= 1),
     });
     await expect(blocked.runTick(serviceId)).resolves.toMatchObject({ ran: true, scan: { kind: "BLOCK" } });
