@@ -3750,22 +3750,35 @@ export class TagDurableObject implements DurableObject {
    * append. In that case the caller falls back to the ordinary Queue drain;
    * it never turns a durable acceptance into a response failure.
    */
+  private async claimPendingOutboxRows(
+    tag: string,
+    serviceId: string,
+  ): Promise<readonly DownstreamOutboxMessage[]> {
+    const pending = await this.pendingOutbox(tag, serviceId, { nowMs: Date.now() });
+    if (!pending.ok) throw new Error(`outbox pending read failed with ${pending.status}`);
+    const body = await pending.json<{ rows?: DownstreamOutboxMessage[] }>();
+    return body.rows ?? [];
+  }
+
   private async directDeliveryBeforeResponse(
     tag: string,
     serviceId: string,
   ): Promise<readonly DownstreamOutboxMessage[] | undefined> {
-    let rows: readonly DownstreamOutboxMessage[] | undefined;
+    // Start claim outside the G65 race so a timeout cannot abandon a completed
+    // claim that already advanced next_attempt_at (SDT-G167 claim⇒handoff).
+    const claimPromise = this.claimPendingOutboxRows(tag, serviceId);
     const attempt = await this.boundedDerivedWrite(async () => {
-      const pending = await this.pendingOutbox(tag, serviceId, { nowMs: Date.now() });
-      if (!pending.ok) throw new Error(`direct outbox pending read failed with ${pending.status}`);
-      const body = await pending.json<{ rows?: DownstreamOutboxMessage[] }>();
-      rows = body.rows ?? [];
-      await this.deliverDirectRows(rows);
+      const claimed = await claimPromise;
+      await this.deliverDirectRows(claimed);
     });
+    const rows = await claimPromise.then(
+      (claimed) => claimed,
+      () => undefined,
+    );
     if (attempt.status === "timeout") {
       // Rows already claimed by pendingOutbox are handed to the Queue without
-      // another direct attempt.  If the pending read itself hung, rows stays
-      // undefined and the unchanged scheduler-backed drain rereads it later.
+      // another direct attempt. Claim is always awaited above so a late claim
+      // still reaches startAutoDrainBeforeResponse.
       console.warn("direct_doorbell_before_response", {
         status: "queued-degraded",
         reason: "direct_doorbell_before_response_timeout",
@@ -3797,16 +3810,16 @@ export class TagDurableObject implements DurableObject {
     readonly status: GlobalAdmissionStatus;
     readonly rows: readonly DownstreamOutboxMessage[] | undefined;
   }> {
-    let rows = preloadedRows;
+    // Claim outside the G65 race when needed so timeout cannot leave a stamped
+    // next_attempt_at without Queue handoff (SDT-G167 claim⇒handoff).
+    const claimPromise = preloadedRows === undefined
+      ? this.claimPendingOutboxRows(tag, serviceId)
+      : Promise.resolve(preloadedRows);
+    let rows: readonly DownstreamOutboxMessage[] | undefined = preloadedRows;
     const admissionStartedAt = Date.now();
     const completedAtByEventId = new Map<string, number>();
     const attempt = await this.boundedDerivedWrite(async () => {
-      if (rows === undefined) {
-        const pending = await this.pendingOutbox(tag, serviceId, { nowMs: Date.now() });
-        if (!pending.ok) throw new Error(`global admission pending read failed with ${pending.status}`);
-        const body = await pending.json<{ rows?: DownstreamOutboxMessage[] }>();
-        rows = body.rows ?? [];
-      }
+      rows = await claimPromise;
       if (rows.length === 0) return;
       if (this.env.D1 === undefined) throw new Error("global admission D1 binding is unavailable");
       const store = new D1EventStore(this.env.D1);
@@ -3819,6 +3832,10 @@ export class TagDurableObject implements DurableObject {
         completedAtByEventId.set(row.eventId, Date.now());
       }
     });
+    rows = await claimPromise.then(
+      (claimed) => claimed,
+      () => rows,
+    );
     const admissionFinishedAt = Date.now();
     const admissionOutcome: G65AdmissionOutcome = attempt.status === "timeout"
       ? "unknown"

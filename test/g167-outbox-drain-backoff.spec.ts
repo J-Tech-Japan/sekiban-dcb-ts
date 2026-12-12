@@ -346,6 +346,68 @@ describe("SDT-G167 outbox drain backoff", () => {
     });
   });
 
+  it("hands claimed rows to the queue when pendingOutbox finishes after the G65 budget", async () => {
+    const value = scope();
+    expect((await append(value, "late-claim-seed")).status).toBe(201);
+    const heldUntil = Date.now() + 120_000;
+    await runInDurableObject(tagStub(value), (instance, state) => {
+      state.storage.sql.exec(
+        "UPDATE tag_outbox_obligation SET enqueued_at = ?, next_attempt_at = ?, attempt_count = 0, last_error = NULL",
+        heldUntil - 120_000,
+        heldUntil,
+      );
+      state.storage.sql.exec(`
+        INSERT INTO tag_source_partition_registration
+          (service_id, partition_tag, last_obligation_sequence, status, next_attempt_at, attempt_count, last_error)
+        VALUES (?, ?, 1, 'registered', NULL, 0, NULL)
+        ON CONFLICT (service_id, partition_tag) DO UPDATE SET
+          status = 'registered', next_attempt_at = NULL, last_error = NULL
+      `, value.serviceId, value.tag);
+      const runtime = instance as unknown as TagRuntime & {
+        pendingOutbox(
+          tag: string,
+          serviceId: string,
+          options?: { nowMs?: number; force?: boolean },
+        ): Promise<Response>;
+      };
+      const original = runtime.pendingOutbox.bind(runtime);
+      runtime.pendingOutbox = async (tag, serviceId, options) => {
+        await new Promise((resolve) => setTimeout(resolve, 350));
+        return original(tag, serviceId, options);
+      };
+    });
+    const sent: string[] = [];
+    await withEnv(value, (tagEnv) => {
+      tagEnv.AUTO_DRAIN_OUTBOX = "true";
+      tagEnv.DOMAIN_DELIVERY_CLASS = "queued";
+      tagEnv.DIRECT_DOORBELL = "false";
+      tagEnv.DOWNSTREAM_DOORBELL = undefined;
+      tagEnv.DOWNSTREAM_QUEUE = {
+        send: async (row: DownstreamOutboxMessage) => {
+          sent.push(row.eventId);
+        },
+      } as unknown as Queue<DownstreamOutboxMessage>;
+      tagEnv.D1 = {
+        prepare() {
+          throw new Error("g167 late-claim admission store down");
+        },
+      } as unknown as D1Database;
+    }, async () => {
+      const startedAt = Date.now();
+      const response = await append(value, "late-claim");
+      expect(response.status, await response.clone().text()).toBe(201);
+      expect(response.headers.get("x-sdt-global-admission")).toBe("unknown");
+      const freshId = candidate(value, "late-claim").eventId;
+      await waitForSend("late-claim handoff", sent, freshId);
+      expect(sent).toEqual([freshId]);
+      expect(Date.now() - startedAt).toBeLessThan(5_000);
+      const old = (await obligations(value)).find(
+        (row) => row.eventId === candidate(value, "late-claim-seed").eventId,
+      );
+      expect(old).toMatchObject({ nextAttemptAt: heldUntil, attemptCount: 0 });
+    });
+  });
+
   it("attempts the doorbell for rows claimed without a prior direct delivery", async () => {
     const value = scope();
     expect((await append(value, "skip-direct")).status).toBe(201);
