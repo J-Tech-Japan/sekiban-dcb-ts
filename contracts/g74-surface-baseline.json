@@ -49079,7 +49079,7 @@
             {
               "file": "dist/tag/TagDurableObject.d.ts",
               "kind": "class",
-              "text": "export declare class TagDurableObject implements DurableObject { private readonly ctx; private readonly env; private readonly nativeTracing; private readonly activation; private fallbackRecord; private fallbackOutboxDeliveries; private g43SqlMeasurement; private g43SchedulerFault; constructor(ctx: DurableObjectState, env: TagDurableObjectEnv, nativeTracing?: NativeTracing); fetch(request: Request): Promise<Response>; private inspectG77Target; private fenceAbsentG77Target; alarm(): Promise<void>; beginG43SqlMeasurement(): void; completeG43SqlMeasurement(): G43SqlMeasurementSnapshot; setG43SchedulerFaultForTest(fault: \"before-rearm\" | \"after-rearm\" | undefined): void; g43ReadAfter(sortableUniqueId: string, limit: number, through?: string): Promise<TagEvent[]>; g43TagStateIncrementalCatchUp(input: G43TagStateIncrementalRequest): Promise<G43TagStateIncrementalPage>; g43TagStateRebuild(): Promise<readonly TagEvent[]>; g43ScanSourceObligations(tag: string, nowMs: number): Promise<unknown>; g44ReadSourceObligations(input: Readonly<{ serviceId: string; tag: string; upperBoundSequence: number; afterSequence: number; limit: number; }>): Promise<SourceObligationPage>; private globalReceiptMatches; private ensureSourcePartitionBeforeFirstAppend; private sourcePartitionRegistrationStatus; private scheduleSourcePartitionWatermark; private retrySourcePartitionRegistration; private markSourcePartitionRegistration; private registerSourcePartition; private hasG44GlobalArrayAuthority; private readG44GlobalArrayAuthority; private traceCommitActor; private traceCommitReadActor; private jsonBody; private sqlStorage; private readStoredRecord; private readHeadFacts; private obligationArtifact; private ensureSqlTag; private writeCommittedSqlEvent; private writeCommittedSqlMembership; private writeCommittedSqlObligation; private upsertSourcePartitionRegistration; private writeCommittedSqlHead; private writeCommittedSqlReceipt; private appendSql; private acquireSql; private cancelSql; private writeSqlRecord; private nextSqlAlarmDue; private recordFor; private write; private commit; private commitExpiryIfNeeded; private acquire; private cancel; private seal; private bootstrapAppend; private closeBootstrap; private directDoorbellPreflight; private append; private directDeliveryBeforeResponse; private globalAdmissionBeforeResponse; private scheduleG65AdmissionAttempt; private boundedDerivedWrite; private startAutoDrainBeforeResponse; private deliverDirectRows; private autoDrainOutbox; private scheduleDurableHop; private confirm; private installFence; private clearFence; private repairFacts; private pendingOutbox; private scanOutboxObligations; private recordOutboxFailure; private markOutboxDelivered; private pendingSqlOutbox; private markSqlOutboxDelivered; private rearmScheduler; private acquireRepairLease; private renewRepairLease; private unionRepairScope; private applyRepair; private auditRepair; private clearRepairFence; private setClockOffset; private runAlarm; }",
+              "text": "export declare class TagDurableObject implements DurableObject { private readonly ctx; private readonly env; private readonly nativeTracing; private readonly activation; private fallbackRecord; private fallbackOutboxDeliveries; private g43SqlMeasurement; private g43SchedulerFault; constructor(ctx: DurableObjectState, env: TagDurableObjectEnv, nativeTracing?: NativeTracing); fetch(request: Request): Promise<Response>; private inspectG77Target; private fenceAbsentG77Target; alarm(): Promise<void>; beginG43SqlMeasurement(): void; completeG43SqlMeasurement(): G43SqlMeasurementSnapshot; setG43SchedulerFaultForTest(fault: \"before-rearm\" | \"after-rearm\" | undefined): void; g43ReadAfter(sortableUniqueId: string, limit: number, through?: string): Promise<TagEvent[]>; g43TagStateIncrementalCatchUp(input: G43TagStateIncrementalRequest): Promise<G43TagStateIncrementalPage>; g43TagStateRebuild(): Promise<readonly TagEvent[]>; g43ScanSourceObligations(tag: string, nowMs: number): Promise<unknown>; g44ReadSourceObligations(input: Readonly<{ serviceId: string; tag: string; upperBoundSequence: number; afterSequence: number; limit: number; }>): Promise<SourceObligationPage>; private globalReceiptMatches; private ensureSourcePartitionBeforeFirstAppend; private sourcePartitionRegistrationStatus; private scheduleSourcePartitionWatermark; private retrySourcePartitionRegistration; private markSourcePartitionRegistration; private registerSourcePartition; private hasG44GlobalArrayAuthority; private readG44GlobalArrayAuthority; private traceCommitActor; private traceCommitReadActor; private jsonBody; private sqlStorage; private readStoredRecord; private readHeadFacts; private obligationArtifact; private ensureSqlTag; private writeCommittedSqlEvent; private writeCommittedSqlMembership; private writeCommittedSqlObligation; private upsertSourcePartitionRegistration; private writeCommittedSqlHead; private writeCommittedSqlReceipt; private appendSql; private acquireSql; private cancelSql; private writeSqlRecord; private nextSqlAlarmDue; private recordFor; private write; private commit; private commitExpiryIfNeeded; private acquire; private cancel; private seal; private bootstrapAppend; private closeBootstrap; private directDoorbellPreflight; private append; private directDeliveryBeforeResponse; private globalAdmissionBeforeResponse; private claimPendingOutboxRows; private scheduleG65AdmissionAttempt; private boundedDerivedWrite; private startAutoDrainBeforeResponse; private deliverDirectRows; private autoDrainOutbox; private scheduleDurableHop; private confirm; private installFence; private clearFence; private repairFacts; private pendingOutbox; private scanOutboxObligations; private recordOutboxFailure; private markOutboxDelivered; private pendingSqlOutbox; private markSqlOutboxDelivered; private rearmScheduler; private acquireRepairLease; private renewRepairLease; private unionRepairScope; private applyRepair; private auditRepair; private clearRepairFence; private setClockOffset; private runAlarm; }",
               "typeParameters": []
             }
           ],
@@ -49476,6 +49476,12 @@
             },
             {
               "name": "globalAdmissionBeforeResponse",
+              "optional": false,
+              "readonly": false,
+              "type": "any"
+            },
+            {
+              "name": "claimPendingOutboxRows",
               "optional": false,
               "readonly": false,
               "type": "any"
@@ -69588,6 +69594,12 @@
             },
             {
               "name": "globalAdmissionBeforeResponse",
+              "optional": false,
+              "readonly": false,
+              "type": "any"
+            },
+            {
+              "name": "claimPendingOutboxRows",
               "optional": false,
               "readonly": false,
               "type": "any"
@@ -89892,5 +89904,5 @@
       "materializedViewId"
     ]
   },
-  "publicSurfaceHash": "930649721e277dae02bfb3401a6930ae1246c9479346c33db0b3ef4b6d3e30c0"
+  "publicSurfaceHash": "a642a6dfc427c4a48004d66b5e8d11acd425c50533eb912752a910c228813b7a"
 }
