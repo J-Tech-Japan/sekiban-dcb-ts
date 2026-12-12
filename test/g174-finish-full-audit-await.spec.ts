@@ -128,7 +128,7 @@ function deletePartitionDuringWalk(
   partitionTag: string,
 ): GlobalCompletenessReconcilerOptions["globalReceiptMatcher"] {
   let deleted = false;
-  return async (serviceId, tag, _obligation) => {
+  return async (serviceId, tag) => {
     if (!deleted && tag === partitionTag) {
       deleted = true;
       await database.prepare(
