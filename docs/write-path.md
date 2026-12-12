@@ -215,7 +215,9 @@ exactly `"true"` **and** a usable delivery transport is present: a
 `DOWNSTREAM_DOORBELL` (#343, #348). Drain-off or transport-less deployments
 keep obligations durable and scannable but do not re-arm from those dues.
 After transport is restored, idle obligations resume on the next write/re-arm
-or an explicit drain.
+or an explicit drain. When a Queue binding is present but the direct doorbell
+is fail-fast or misconfigured, alarm auto-drain degrades to Queue-only
+(claim + send) instead of throwing before claim and hot-rearming past dues.
 
 The direct unsafe lane never advances a safe checkpoint. Global-completeness
 coverage and the SAFE fence remain unchanged: a missing or unproven source
