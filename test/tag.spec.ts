@@ -426,8 +426,8 @@ describe("TagDurableObject", () => {
     })).status).toBe(201);
     const installed = await state(scope);
     expect(installed.fences).toEqual(expect.arrayContaining([
-      { reason: "repair-a", attemptId: "fence-owner-a", epoch: 1 },
-      { reason: "repair-b", attemptId: "fence-owner-b", epoch: 1 },
+      expect.objectContaining({ reason: "repair-a", attemptId: "fence-owner-a", epoch: 1, installedAt: expect.any(Number) }),
+      expect.objectContaining({ reason: "repair-b", attemptId: "fence-owner-b", epoch: 1, installedAt: expect.any(Number) }),
     ]));
 
     // Exact duplicate precedes epoch and fence authorization. It cannot make
@@ -455,7 +455,9 @@ describe("TagDurableObject", () => {
       epoch: 1,
     })).status).toBe(200);
     const afterExactClear = await state(scope);
-    expect(afterExactClear.fences).toEqual([{ reason: "repair-b", attemptId: "fence-owner-b", epoch: 1 }]);
+    expect(afterExactClear.fences).toEqual([
+      expect.objectContaining({ reason: "repair-b", attemptId: "fence-owner-b", epoch: 1, installedAt: expect.any(Number) }),
+    ]);
     expect((await post(scope, "/fence/clear", {
       reason: "repair-a",
       attemptId: "fence-owner-a",
@@ -549,6 +551,8 @@ describe("TagDurableObject", () => {
     ]);
     expect(cleared.status).toBe(200);
     await fenceHeldError(stillBlocked);
-    expect((await state(scope)).fences).toEqual([{ reason: "race-b", attemptId: "fence-b", epoch: 1 }]);
+    expect((await state(scope)).fences).toEqual([
+      expect.objectContaining({ reason: "race-b", attemptId: "fence-b", epoch: 1, installedAt: expect.any(Number) }),
+    ]);
   }, 3_000);
 });

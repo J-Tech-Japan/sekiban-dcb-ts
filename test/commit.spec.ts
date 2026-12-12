@@ -465,11 +465,12 @@ describe("Serialized V1 commit worker", () => {
     // fenced without delegating recovery to a Journal attempt.
     const missing = await tagState(missingTag);
     expect(missing.events).toEqual([]);
-    expect(missing.fences).toContainEqual({
+    expect(missing.fences).toContainEqual(expect.objectContaining({
       reason: "partial_write",
       attemptId: partialAttempt!,
       epoch: 0,
-    });
+      installedAt: expect.any(Number),
+    }));
     expect((await SELF.fetch(
       `https://commit.test/journals/${encodeURIComponent(partialAttempt!)}/state`,
     )).status).toBe(404);
@@ -514,11 +515,12 @@ describe("Serialized V1 commit worker", () => {
     }>(response, 500, "partial_write");
     expect(body.partial).toMatchObject({ writtenTags: [writtenTag], missingTags: [missingTag] });
     expect((await tagState(writtenTag)).events).toHaveLength(1);
-    expect((await tagState(missingTag)).fences).toContainEqual({
+    expect((await tagState(missingTag)).fences).toContainEqual(expect.objectContaining({
       reason: "partial_write",
       attemptId,
       epoch: 0,
-    });
+      installedAt: expect.any(Number),
+    }));
     expect((await SELF.fetch(
       `https://commit.test/journals/${encodeURIComponent(attemptId)}/state`,
     )).status).toBe(404);
@@ -544,11 +546,12 @@ describe("Serialized V1 commit worker", () => {
       eventsDeleted: false,
     });
     expect((await tagState(writtenTag)).events).toHaveLength(1);
-    expect((await tagState(missingTag)).fences).toContainEqual({
+    expect((await tagState(missingTag)).fences).toContainEqual(expect.objectContaining({
       reason: "partial_write",
       attemptId,
       epoch: 0,
-    });
+      installedAt: expect.any(Number),
+    }));
     expect((await SELF.fetch(
       `https://commit.test/journals/${encodeURIComponent(attemptId)}/state`,
     )).status).toBe(404);
