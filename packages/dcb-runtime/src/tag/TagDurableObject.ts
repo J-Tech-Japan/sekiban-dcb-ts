@@ -84,9 +84,19 @@ const OUTBOX_DELIVERIES_KEY = "outbox-deliveries";
 const MAX_EPOCH = Number.MAX_SAFE_INTEGER;
 const DEFAULT_REPAIR_LEASE_MS = 30_000;
 const MAX_REPAIR_LEASE_MS = 5 * 60_000;
-const OBLIGATION_RETRY_MS = 1_000;
+const OUTBOX_RETRY_BASE_MS = 1_000;
+const OUTBOX_RETRY_CAP_MS = 60_000;
 const OBLIGATION_MAX_ATTEMPTS = 3;
 const OBLIGATION_ALARM_BATCH_LIMIT = 32;
+
+/**
+ * Reclaim delay from the first-claim stamp. Pass `nowMs` when `enqueued_at`
+ * is null so the first claim waits one base interval. Later on-time claims
+ * wait 2s, 4s, 8s, then double until the 60s cap.
+ */
+function outboxRetryDelayMs(nowMs: number, enqueuedAt: number): number {
+  return Math.min(OUTBOX_RETRY_CAP_MS, OUTBOX_RETRY_BASE_MS + Math.max(0, nowMs - enqueuedAt));
+}
 /**
  * G65 bounds derived writes, not the durable Tag commit.  The value is short
  * enough to keep the commit root near the G52 baseline while still allowing a
@@ -3559,13 +3569,13 @@ export class TagDurableObject implements DurableObject {
           // attempt merely because a non-authoritative local D1 binding is
           // present. Configured G44 stores retain the bounded admission
           // attempt and header contract above.
+          let claimedRows = directRows;
           if (sourcePartitionRegistration !== "unconfigured" || sourcePartitionWasRegistered) {
-            withGlobalAdmission(
-              response,
-              await this.globalAdmissionBeforeResponse(tag, serviceId, directRows),
-            );
+            const admission = await this.globalAdmissionBeforeResponse(tag, serviceId, directRows);
+            withGlobalAdmission(response, admission.status);
+            if (claimedRows === undefined) claimedRows = admission.rows;
           }
-          this.startAutoDrainBeforeResponse(tag, serviceId, domainDeliveryClass, directRows);
+          this.startAutoDrainBeforeResponse(tag, serviceId, domainDeliveryClass, claimedRows, directRows !== undefined);
         }
         return response;
       }
@@ -3709,11 +3719,10 @@ export class TagDurableObject implements DurableObject {
         const directRows = doorbellPreflight.status === "ready" && this.env.DOWNSTREAM_DOORBELL !== undefined
           ? await this.directDeliveryBeforeResponse(tag, serviceId)
           : undefined;
-        withGlobalAdmission(
-          response,
-          await this.globalAdmissionBeforeResponse(tag, serviceId, directRows),
-        );
-        this.startAutoDrainBeforeResponse(tag, serviceId, domainDeliveryClass, directRows);
+        const admission = await this.globalAdmissionBeforeResponse(tag, serviceId, directRows);
+        withGlobalAdmission(response, admission.status);
+        const claimedRows = directRows ?? admission.rows;
+        this.startAutoDrainBeforeResponse(tag, serviceId, domainDeliveryClass, claimedRows, directRows !== undefined);
       }
       return response;
     } catch (failure) {
@@ -3747,7 +3756,7 @@ export class TagDurableObject implements DurableObject {
   ): Promise<readonly DownstreamOutboxMessage[] | undefined> {
     let rows: readonly DownstreamOutboxMessage[] | undefined;
     const attempt = await this.boundedDerivedWrite(async () => {
-      const pending = await this.pendingOutbox(tag, serviceId, { nowMs: Date.now(), force: true });
+      const pending = await this.pendingOutbox(tag, serviceId, { nowMs: Date.now() });
       if (!pending.ok) throw new Error(`direct outbox pending read failed with ${pending.status}`);
       const body = await pending.json<{ rows?: DownstreamOutboxMessage[] }>();
       rows = body.rows ?? [];
@@ -3784,13 +3793,16 @@ export class TagDurableObject implements DurableObject {
     tag: string,
     serviceId: string,
     preloadedRows?: readonly DownstreamOutboxMessage[],
-  ): Promise<GlobalAdmissionStatus> {
+  ): Promise<{
+    readonly status: GlobalAdmissionStatus;
+    readonly rows: readonly DownstreamOutboxMessage[] | undefined;
+  }> {
     let rows = preloadedRows;
     const admissionStartedAt = Date.now();
     const completedAtByEventId = new Map<string, number>();
     const attempt = await this.boundedDerivedWrite(async () => {
       if (rows === undefined) {
-        const pending = await this.pendingOutbox(tag, serviceId, { nowMs: Date.now(), force: true });
+        const pending = await this.pendingOutbox(tag, serviceId, { nowMs: Date.now() });
         if (!pending.ok) throw new Error(`global admission pending read failed with ${pending.status}`);
         const body = await pending.json<{ rows?: DownstreamOutboxMessage[] }>();
         rows = body.rows ?? [];
@@ -3833,7 +3845,7 @@ export class TagDurableObject implements DurableObject {
         reason: "global_admission_before_response_timeout",
         budgetMs: G65_DERIVED_WRITE_BUDGET_MS,
       });
-      return "unknown";
+      return { status: "unknown", rows };
     }
     if (attempt.status === "failed") {
       console.warn("global_admission_before_response", {
@@ -3841,9 +3853,9 @@ export class TagDurableObject implements DurableObject {
         reason: "global_admission_before_response_failed",
         error: String(attempt.error),
       });
-      return "not-admitted";
+      return { status: "not-admitted", rows };
     }
-    return "admitted";
+    return { status: "admitted", rows };
   }
 
   private scheduleG65AdmissionAttempt(input: Parameters<typeof recordG65AdmissionAttempt>[1]): void {
@@ -3884,17 +3896,18 @@ export class TagDurableObject implements DurableObject {
 
   /**
    * The append transaction has durably committed the Tag event, outbox
-   * obligation, and receipt before this handoff is started. A direct delivery
-   * has already run when `preclaimedRows` is present; the retained promise
-   * then performs only the unchanged Queue submission for those same bytes.
-   * With no preclaimed rows this remains the existing waitUntil-backed drain,
-   * including its direct-before-Queue behavior for alarms and fallback paths.
+   * obligation, and receipt before this handoff starts. `preclaimedRows` are
+   * due rows already claimed by direct delivery or global admission, and this
+   * drain always attempts Queue send for them. `skipDirect` is true only when
+   * direct delivery already attempted the doorbell. Rows claimed only by
+   * admission still attempt the doorbell when it is configured.
    */
   private startAutoDrainBeforeResponse(
     tag: string,
     serviceId: string,
     domainDeliveryClass?: string,
     preclaimedRows?: readonly DownstreamOutboxMessage[],
+    skipDirect = false,
   ): void {
     const drain = this.autoDrainOutbox(
       tag,
@@ -3902,7 +3915,7 @@ export class TagDurableObject implements DurableObject {
       domainDeliveryClass,
       undefined,
       preclaimedRows,
-      preclaimedRows !== undefined,
+      skipDirect && preclaimedRows !== undefined,
     ).catch(() => undefined);
     this.ctx.waitUntil(drain);
   }
@@ -4387,7 +4400,7 @@ export class TagDurableObject implements DurableObject {
         throw new Error("Cannot record an outbox failure for a different tag identity");
       }
       const obligation = sql.exec<SqlRow>(`
-        SELECT obligation_sequence, attempt_count, status
+        SELECT obligation_sequence, status
         FROM tag_outbox_obligation
         WHERE attempt_id = ? AND event_id = ? AND suid = ? AND payload = ?
           AND allocator_lineage_id = ? AND event_type = ? AND provenance = ? AND timestamp = ?
@@ -4397,14 +4410,18 @@ export class TagDurableObject implements DurableObject {
         await this.rearmScheduler(txn);
         return;
       }
-      const attempts = sqlNumber(obligation.attempt_count, "tag_outbox_obligation.attempt_count");
-      const status = attempts >= OBLIGATION_MAX_ATTEMPTS ? "poison" : "pending";
       const message = String(failure).slice(0, 256);
       sql.exec(`
         UPDATE tag_outbox_obligation
-        SET status = ?, next_attempt_at = ?, last_error = ?
+        SET attempt_count = CASE WHEN last_error IS NULL THEN 1 ELSE attempt_count + 1 END,
+            status = CASE
+              WHEN (CASE WHEN last_error IS NULL THEN 1 ELSE attempt_count + 1 END) >= ? THEN 'poison'
+              ELSE 'pending'
+            END,
+            next_attempt_at = ?,
+            last_error = ?
         WHERE obligation_sequence = ?
-      `, status, Date.now() + OBLIGATION_RETRY_MS, message,
+      `, OBLIGATION_MAX_ATTEMPTS, Date.now() + OUTBOX_RETRY_BASE_MS, message,
       sqlNumber(obligation.obligation_sequence, "tag_outbox_obligation.obligation_sequence"));
       await this.rearmScheduler(txn);
     });
@@ -4509,11 +4526,12 @@ export class TagDurableObject implements DurableObject {
       }
       const sequence = sqlNumber(obligation.obligation_sequence, "tag_outbox_obligation.obligation_sequence");
       const enqueuedAt = sqlNullableNumber(obligation.enqueued_at, "tag_outbox_obligation.enqueued_at") ?? nowMs;
+      const nextAttemptAt = nowMs + outboxRetryDelayMs(nowMs, enqueuedAt);
       sql.exec(`
         UPDATE tag_outbox_obligation
-        SET enqueued_at = ?, attempt_count = attempt_count + 1, next_attempt_at = ?
+        SET enqueued_at = COALESCE(enqueued_at, ?), next_attempt_at = ?
         WHERE obligation_sequence = ? AND status = 'pending'
-      `, enqueuedAt, nowMs + OBLIGATION_RETRY_MS, sequence);
+      `, nowMs, nextAttemptAt, sequence);
       const eventId = sqlString(obligation.event_id, "tag_outbox_obligation.event_id");
       const metadata = serializedEventMetadata(eventId);
       rows.push({

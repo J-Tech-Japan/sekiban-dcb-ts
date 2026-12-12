@@ -90,7 +90,7 @@ function sourceWiring(tagSource, commitSource, storeSource, testSource) {
   if (append.includes("await this.registerSourcePartition(tag, serviceId)")) missing.push("unbounded direct source registry dependency");
   if (!append.includes("const response = json(result.body, result.status);")) missing.push("durable response construction");
   if (!append.includes("return response;")) missing.push("response returned after derived attempts");
-  if (!append.includes("this.startAutoDrainBeforeResponse(tag, serviceId, domainDeliveryClass, directRows)")) {
+  if (!append.includes("this.startAutoDrainBeforeResponse(tag, serviceId, domainDeliveryClass, claimedRows, directRows !== undefined)")) {
     missing.push("Queue fallback after derived attempts");
   }
   if (!append.includes("this.scheduleSourcePartitionWatermark(tag, serviceId)")) {
@@ -101,7 +101,7 @@ function sourceWiring(tagSource, commitSource, storeSource, testSource) {
   if (!direct.includes("return rows") || !direct.includes("attempt.status === \"timeout\"")) missing.push("direct timeout preserves Queue rows");
   if (!admission.includes("this.boundedDerivedWrite") || !admission.includes("new D1EventStore(this.env.D1)")) missing.push("global admission uses bounded D1");
   if (!admission.includes("store.recordDelivery(row, Date.now(), \"fast\")")) missing.push("global admission uses shared delivery recording");
-  if (!admission.includes("return \"unknown\"")) missing.push("D1 timeout is reported unknown");
+  if (!admission.includes('status: "unknown"')) missing.push("D1 timeout is reported unknown");
   if (!bounded.includes("Promise.race") || !bounded.includes("setTimeout") || !bounded.includes("clearTimeout")) missing.push("derived write budget");
   if (!commitSource.includes("GLOBAL_ADMISSION_HEADER") || !commitSource.includes("mergeGlobalAdmission")) missing.push("CommitWorker admission propagation");
   if (!storeSource.includes("INSERT INTO serialized_dcb_source_partitions") ||

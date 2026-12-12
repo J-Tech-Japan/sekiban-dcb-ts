@@ -224,9 +224,10 @@
       "tier": "local",
       "services": ["postgres"],
       "env": {"SDT_G79_HOSTED_MEASURE": "1"},
-      "affectedPaths": ["test/g43-*.ts", "scripts/g43-*.mjs", "scripts/g73-g43-*.mjs", "scripts/g79-*.mjs"],
+      "affectedPaths": ["test/g43-*.ts", "test/g167-outbox-drain-backoff.spec.ts", "scripts/g43-*.mjs", "scripts/g73-g43-*.mjs", "scripts/g79-*.mjs", "packages/dcb-runtime/src/tag/TagDurableObject.ts", "packages/dcb-runtime/src/downstream/OutboxDrain.ts"],
       "commands": [
         {"id": "g43", "command": "npm run test:tag-sql:measurement"},
+        {"id": "g167", "command": "npm run test:outbox:drain-backoff"},
         {"id": "g43-red", "command": "npm run test:tag-sql:measurement:forced-red", "env": {"SDT_G79_INVOCATION": "forced-red", "SDT_G43_FORCE_FAILURE": "1"}, "expect": "red"}
       ]
     },

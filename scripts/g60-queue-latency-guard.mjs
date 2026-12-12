@@ -158,7 +158,7 @@ if (preChange) {
       ? source
       : `${source.slice(0, firstDrainCall)}${source.slice(firstDrainEnd + 2)}`;
     const oldWaitUntil = source.replaceAll(
-      /this\.startAutoDrainBeforeResponse\(tag, serviceId, domainDeliveryClass(?:, directRows)?\);/g,
+      /this\.startAutoDrainBeforeResponse\(tag, serviceId, domainDeliveryClass, claimedRows, directRows !== undefined\);/g,
       "this.ctx.waitUntil(this.autoDrainAfterResponse(tag, serviceId, domainDeliveryClass).catch(() => undefined));",
     );
     const redMutants = {
