@@ -88,6 +88,17 @@ A Queue delivery can then record the global event and completeness facts, while
 a doorbell may shorten the time to an unsafe view. Neither path changes the
 authority order.
 
+When `AUTO_DRAIN_OUTBOX` is exactly `"true"`, a pending outbox claim stamps
+`enqueued_at` on the first claim and sets `next_attempt_at` to now plus
+`min(60s, 1s + age since that stamp)`. On-time reclaim waits 1s, then 2s, 4s,
+8s, and doubles until the wait reaches the 60s cap. Append paths claim due rows and pass those rows to
+the drain. `OutboxDrain` is the caller that passes `force: true`.
+`attempt_count` increases when a send throws. A null `last_error` records
+that count as 1. The third send failure poisons the row. Claims and
+successful sends leave the count unchanged. Pending outbox dues stay out of
+the alarm when auto-drain is off (#343). The schedule and handoff are
+specified in the [write-path contract](write-path.md).
+
 Multi-tag work is best effort, not atomic across tags. Zero or more Tags can
 commit while other Tags fail. The `partial_write` result reports zero or more
 written tags and missing facts, and the durable partial fact is the tag-local

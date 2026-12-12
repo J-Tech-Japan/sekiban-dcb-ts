@@ -444,12 +444,24 @@ describe("SDT-G43 normalized Tag SQLite authority", () => {
       await makeRetryDue(value);
       expect(await runDurableObjectAlarm(tagStub(value))).toBe(true);
       let body = await scanSource(value, Date.now()) as { findings: Array<{ eventId: string; status: string; attemptCount: number }> };
+      // SDT-G167: claims do not increment attempt_count. One send throw on a
+      // row whose last_error is null records failure count 1. A successful
+      // sibling send stays at 0.
       expect(body.findings).toEqual(expect.arrayContaining([expect.objectContaining({
         eventId: candidate(value, "poison").eventId,
         status: "pending",
-        attemptCount: 2,
+        attemptCount: 1,
       }), expect.objectContaining({
         eventId: candidate(value, "sibling").eventId,
+        status: "pending",
+        attemptCount: 0,
+      })]));
+
+      await makeRetryDue(value);
+      expect(await runDurableObjectAlarm(tagStub(value))).toBe(true);
+      body = await scanSource(value, Date.now()) as typeof body;
+      expect(body.findings).toEqual(expect.arrayContaining([expect.objectContaining({
+        eventId: candidate(value, "poison").eventId,
         status: "pending",
         attemptCount: 2,
       })]));

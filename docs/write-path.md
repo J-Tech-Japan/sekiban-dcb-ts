@@ -198,6 +198,20 @@ The required order is:
 5. commit response;
 6. later Queue acknowledgement/retry remains the recovery path.
 
+With `AUTO_DRAIN_OUTBOX` set to `"true"`, a claim stamps `enqueued_at` once
+and sets `next_attempt_at` to the current time plus `min(60s, 1s + age since
+that stamp)`. On-time reclaim waits 1s, 2s, 4s, 8s, and then doubles until
+the wait reaches the 60s cap. `directDeliveryBeforeResponse` and `globalAdmissionBeforeResponse` claim
+due rows and pass every claimed row into `startAutoDrainBeforeResponse`.
+`skipDirect` is true only when direct delivery already attempted the
+doorbell, so a row claimed only by admission still attempts the doorbell when
+that binding is configured. `OutboxDrain` passes `force: true`. A send throw
+sets `attempt_count` with `CASE WHEN last_error IS NULL THEN 1 ELSE
+attempt_count + 1 END`. The row becomes `poison` at count 3. That failure
+retry waits a flat 1s. Claims and successful sends do not change
+`attempt_count`. The alarm ignores pending outbox dues unless auto-drain is
+exactly `"true"` (#343).
+
 The direct unsafe lane never advances a safe checkpoint. Global-completeness
 coverage and the SAFE fence remain unchanged: a missing or unproven source
 partition cannot be certified merely because a direct unsafe view was applied.

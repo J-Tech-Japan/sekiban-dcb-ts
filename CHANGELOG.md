@@ -4,6 +4,16 @@
 
 ### @sekiban/dcb-runtime
 
+- With `AUTO_DRAIN_OUTBOX=true`, a Tag outbox claim stamps `enqueued_at` once
+  and sets `next_attempt_at` to now plus `min(60s, 1s + age since that
+  stamp)`. On-time reclaim waits 1s, then 2s, 4s, 8s, and doubles until
+  the wait reaches the 60s cap.
+  Append paths claim due rows and pass them to the drain. Send failures
+  alone increase `attempt_count`. A null `last_error` sets that count to 1
+  on the first failure, and the third failure poisons the row. The failure
+  retry waits a flat 1s. `OutboxDrain` still claims with `force: true`.
+  Pending outbox rows do not arm the alarm when auto-drain is off (#343,
+  follow-up to #358).
 - Keep `coverageForObligation` SETTLED for an obligation inside the retained
   v2 cursor while health is `STALE` with `full_audit_incomplete`, the
   in-flight ledger scanner version is marked `+below-bound-v1`, and both
