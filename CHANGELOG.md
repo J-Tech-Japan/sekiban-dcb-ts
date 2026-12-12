@@ -4,6 +4,9 @@
 
 ### @sekiban/dcb-runtime
 
+- Full-audit finish callers `return await this.finishFullAudit(...)` so
+  finish-time `ProofContradiction` enters `handleExtendedScanError` instead of
+  rejecting the tick raw (#375, follow-up to #364).
 - Tag fences record optional `installedAt`. Operator `POST /fence/clear-orphan`
   clears a locally-unwritten `partial_write` fence only with exact epoch,
   `confirmedNoSiblingCommit: true`, and no local events or repair scope. No
