@@ -3750,16 +3750,6 @@ export class TagDurableObject implements DurableObject {
    * append. In that case the caller falls back to the ordinary Queue drain;
    * it never turns a durable acceptance into a response failure.
    */
-  private async claimPendingOutboxRows(
-    tag: string,
-    serviceId: string,
-  ): Promise<readonly DownstreamOutboxMessage[]> {
-    const pending = await this.pendingOutbox(tag, serviceId, { nowMs: Date.now() });
-    if (!pending.ok) throw new Error(`outbox pending read failed with ${pending.status}`);
-    const body = await pending.json<{ rows?: DownstreamOutboxMessage[] }>();
-    return body.rows ?? [];
-  }
-
   private async directDeliveryBeforeResponse(
     tag: string,
     serviceId: string,
@@ -3767,11 +3757,12 @@ export class TagDurableObject implements DurableObject {
     // Start claim outside the G65 race so a timeout cannot abandon a completed
     // claim that already advanced next_attempt_at (SDT-G167 claim⇒handoff).
     const claimPromise = this.claimPendingOutboxRows(tag, serviceId);
+    let rows: readonly DownstreamOutboxMessage[] | undefined;
     const attempt = await this.boundedDerivedWrite(async () => {
-      const claimed = await claimPromise;
-      await this.deliverDirectRows(claimed);
+      rows = await claimPromise;
+      await this.deliverDirectRows(rows);
     });
-    const rows = await claimPromise.then(
+    rows = await claimPromise.then(
       (claimed) => claimed,
       () => undefined,
     );
@@ -3873,6 +3864,21 @@ export class TagDurableObject implements DurableObject {
       return { status: "not-admitted", rows };
     }
     return { status: "admitted", rows };
+  }
+
+  /**
+   * Shared pending-outbox claim for direct delivery and global admission.
+   * Kept between those stages and autoDrainOutbox so g60/g65 source guards
+   * still observe `await this.pendingOutbox` on the direct path.
+   */
+  private async claimPendingOutboxRows(
+    tag: string,
+    serviceId: string,
+  ): Promise<readonly DownstreamOutboxMessage[]> {
+    const pending = await this.pendingOutbox(tag, serviceId, { nowMs: Date.now() });
+    if (!pending.ok) throw new Error(`outbox pending read failed with ${pending.status}`);
+    const body = await pending.json<{ rows?: DownstreamOutboxMessage[] }>();
+    return body.rows ?? [];
   }
 
   private scheduleG65AdmissionAttempt(input: Parameters<typeof recordG65AdmissionAttempt>[1]): void {
