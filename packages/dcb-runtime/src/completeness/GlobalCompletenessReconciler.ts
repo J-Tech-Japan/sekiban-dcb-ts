@@ -772,7 +772,8 @@ export class GlobalCompletenessReconciler {
         findings += walked.findingCount;
       }
       const belowBoundChecked = true;
-      return this.finishFullAudit(
+      // SDT-G174: await so finish-time ProofContradiction enters this catch → handleExtendedScanError.
+      return await this.finishFullAudit(
         serviceId,
         snapshots,
         completed,
@@ -913,7 +914,8 @@ export class GlobalCompletenessReconciler {
         };
       }
       const belowBoundChecked = ledger.scannerVersion === markedLedgerScannerVersion(this.scannerVersion);
-      return this.finishFullAudit(
+      // SDT-G174: await so finish-time ProofContradiction enters this catch → handleExtendedScanError.
+      return await this.finishFullAudit(
         serviceId,
         ledger.snapshots,
         completed,
