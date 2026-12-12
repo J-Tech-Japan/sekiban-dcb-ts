@@ -219,6 +219,11 @@ or an explicit drain. When a Queue binding is present but the direct doorbell
 is fail-fast or misconfigured, alarm auto-drain degrades to Queue-only
 (claim + send) instead of throwing before claim and hot-rearming past dues.
 
+Operator `POST /tags/.../fence/clear-orphan` clears a locally-unwritten
+`partial_write` fence (no local events, no repair scope, exact epoch) only when
+the body sets `confirmedNoSiblingCommit: true`. Age (`installedAt`) is
+metadata only; alarms never expire fences.
+
 The direct unsafe lane never advances a safe checkpoint. Global-completeness
 coverage and the SAFE fence remain unchanged: a missing or unproven source
 partition cannot be certified merely because a direct unsafe view was applied.

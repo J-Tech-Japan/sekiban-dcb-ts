@@ -151,6 +151,7 @@ export const TAG_SQL_SCHEMA_DDL = `
     reason TEXT NOT NULL,
     attempt_id TEXT NOT NULL,
     epoch INTEGER NOT NULL,
+    installed_at INTEGER,
     PRIMARY KEY (reason, attempt_id)
   );
 
@@ -158,6 +159,7 @@ export const TAG_SQL_SCHEMA_DDL = `
     reason TEXT NOT NULL,
     attempt_id TEXT NOT NULL,
     epoch INTEGER NOT NULL,
+    installed_at INTEGER,
     PRIMARY KEY (reason, attempt_id)
   );
 
@@ -209,6 +211,23 @@ export const TAG_READ_AFTER_THROUGH_SQL = `
 export function initializeTagSqlSchema(sql: SqlStorage): void {
   sql.exec(TAG_SQL_SCHEMA_DDL);
   ensureTagCommitReceiptWrittenVersion(sql);
+  ensureTagFenceInstalledAt(sql);
+}
+
+/**
+ * SDT-G173: `CREATE TABLE IF NOT EXISTS` never alters an existing table, so
+ * an idempotent `ADD COLUMN` backfills nullable `installed_at` on pre-G173 stores.
+ * Legacy rows stay NULL (unknown age) and must never be rewritten as "now".
+ */
+export function ensureTagFenceInstalledAt(sql: SqlStorage): void {
+  const fenceColumns = sql.exec("SELECT name FROM pragma_table_info('tag_fence')").toArray() as Array<Record<string, unknown>>;
+  if (!fenceColumns.some((column) => column.name === "installed_at")) {
+    sql.exec("ALTER TABLE tag_fence ADD COLUMN installed_at INTEGER");
+  }
+  const clearedColumns = sql.exec("SELECT name FROM pragma_table_info('tag_cleared_fence')").toArray() as Array<Record<string, unknown>>;
+  if (!clearedColumns.some((column) => column.name === "installed_at")) {
+    sql.exec("ALTER TABLE tag_cleared_fence ADD COLUMN installed_at INTEGER");
+  }
 }
 
 /**
