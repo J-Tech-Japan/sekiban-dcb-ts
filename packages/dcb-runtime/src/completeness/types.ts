@@ -174,9 +174,11 @@ export interface IncidentTransitionRecord {
 export const GLOBAL_COMPLETENESS_INTERIM_DISPOSITION = "BLOCK/UNSETTLED" as const;
 
 /**
- * This is an internal coverage decision, not a new public response schema.
- * Callers may advance a materialized/live view only after a concrete FULL
- * scanner health record; every other health state stays BLOCK/UNSETTLED.
+ * Internal coverage decision, not a public response schema.
+ * `coverage()` returns SETTLED only when `health.status` is HEALTHY.
+ * `coverageForObligation` can return SETTLED while `health.status` is STALE
+ * when a marked incomplete full audit still proves that obligation.
+ * Every other health state stays BLOCK/UNSETTLED.
  */
 export type GlobalCompletenessCoverage =
   | Readonly<{

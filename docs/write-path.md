@@ -261,6 +261,16 @@ drive these duties themselves: stabilize delivery, call
 and run live-projection/safe-lane work as needed. Use the deployment's
 configured service identity with the pipeline `D1` and `TAG` bindings.
 
+Do not call `scheduled()` once per Queue batch. That handler stabilizes
+delivery, runs the tick, reads health, and polls live projections. A retry
+storm repeats that D1 and CPU cost. Call `runGlobalCompletenessTick` on a
+bounded timer, and gate delivery with `coverageForObligation`.
+
+Tags that appear after the retained cursor stay BLOCK until the audit
+finishes. A consumer with `max_retries` of 3 can dead-letter that new
+traffic. `coverageForObligation` can keep an already proven obligation
+SETTLED during the incomplete audit. `coverage()` does not.
+
 Apply pipeline-D1 migrations `0023_completeness_tick_lease.sql` and
 `0024_completeness_incremental.sql` in that order **before** upgrading. A
 skipped tick (`ran: false`), including missing lease storage, a

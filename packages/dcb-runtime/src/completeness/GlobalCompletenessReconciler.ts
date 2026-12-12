@@ -271,6 +271,41 @@ function cursorIncludesObligation(
     snapshot.serviceId === serviceId && snapshot.tag === tag && obligationSequence <= snapshot.upperBoundSequence);
 }
 
+/** Ledger row only. Health, cursor JSON, and finishFullAudit stay on the plain scanner version. */
+const BELOW_BOUND_LEDGER_MARKER = "+below-bound-v1";
+
+function markedLedgerScannerVersion(scannerVersion: string): string {
+  return `${scannerVersion}${BELOW_BOUND_LEDGER_MARKER}`;
+}
+
+function ledgerScannerVersionAccepted(scannerVersion: string, ledgerVersion: string): boolean {
+  return ledgerVersion === scannerVersion || ledgerVersion === markedLedgerScannerVersion(scannerVersion);
+}
+
+/**
+ * A.2 authority only. Status, lastError, updated_at, and hard audit age are not part of this check.
+ * `expectedTagDomainValid` must already mean the stored flag is true and the domain JSON parsed.
+ */
+function retainedAuthorityCursor(
+  scannerVersion: string,
+  input: Readonly<{
+    resumeEligible: boolean;
+    checkpointProvenance: string | null;
+    healthScannerVersion: string;
+    expectedTagDomainValid: boolean;
+    cursorJson: string | null;
+  }>,
+): CompletenessCursorV2 | null {
+  if (!input.resumeEligible) return null;
+  if (input.checkpointProvenance !== "v2-full" && input.checkpointProvenance !== "v2-incremental") return null;
+  if (input.healthScannerVersion !== scannerVersion || !input.expectedTagDomainValid) return null;
+  const cursor = cursorV2FromJson(input.cursorJson);
+  if (cursor === null || cursor.provenBy !== input.checkpointProvenance || cursor.scannerVersion !== scannerVersion) {
+    return null;
+  }
+  return cursor;
+}
+
 function findingIdentity(serviceId: string, tag: string, obligation: SourceObligationFact): string {
   return `SOURCE_RECEIPT_ABSENT|${serviceId}|${tag}|${obligation.obligationSequence}|${obligation.eventId}|${obligation.eventDigest}`;
 }
@@ -533,7 +568,8 @@ export class GlobalCompletenessReconciler {
   ): Promise<GlobalCompletenessScanResult> {
     const ledger = await this.readLedger(serviceId);
     if (ledger !== null) {
-      if (ledger.scannerVersion !== this.scannerVersion || ledger.invalidationEpoch !== state.invalidationEpoch) {
+      if (!ledgerScannerVersionAccepted(this.scannerVersion, ledger.scannerVersion) ||
+        ledger.invalidationEpoch !== state.invalidationEpoch) {
         await this.deleteLedger(serviceId);
       } else if (nowMs - ledger.auditStartedAt > HARD_AUDIT_AGE_MS) {
         return this.restartExpiredLedger(serviceId, nowMs, lease, state);
@@ -564,6 +600,16 @@ export class GlobalCompletenessReconciler {
       return this.startFullAudit(serviceId, snapshots, nowMs, lease, state);
     }
     return this.scanIncremental(serviceId, snapshots, contacts, cursor, nowMs, lease, state);
+  }
+
+  private retainedTag(state: ExtendedHealthState, tag: string): CompletenessCursorTag | undefined {
+    return retainedAuthorityCursor(this.scannerVersion, {
+      resumeEligible: state.resumeEligible,
+      checkpointProvenance: state.checkpointProvenance,
+      healthScannerVersion: state.scannerVersion,
+      expectedTagDomainValid: state.expectedTagDomainValid,
+      cursorJson: state.cursorJson,
+    })?.tags.find((entry) => entry.tag === tag);
   }
 
   private resumeAllowed(
@@ -713,7 +759,14 @@ export class GlobalCompletenessReconciler {
     let findings = 0;
     try {
       for (const snapshot of snapshots) {
-        const walked = await this.walkPartition(serviceId, snapshot, undefined, auditStartedAt, lease);
+        const walked = await this.walkPartition(
+          serviceId,
+          snapshot,
+          undefined,
+          auditStartedAt,
+          lease,
+          this.retainedTag(state, snapshot.tag),
+        );
         completed.push(walked.cursorTag);
         scanned += walked.scannedObligations;
         findings += walked.findingCount;
@@ -735,7 +788,7 @@ export class GlobalCompletenessReconciler {
     try {
       this.assertFullStartAllowed(state, snapshots);
       const ledger: FullAuditLedger = {
-        scannerVersion: this.scannerVersion,
+        scannerVersion: markedLedgerScannerVersion(this.scannerVersion),
         snapshots,
         expectedTagDomain: unionTags(state.expectedTagDomain, snapshots.map((snapshot) => snapshot.tag)),
         invalidationEpoch: state.invalidationEpoch,
@@ -765,7 +818,7 @@ export class GlobalCompletenessReconciler {
       snapshots = (await this.snapshotPartitions(serviceId));
       this.assertFullStartAllowed(state, snapshots);
       const ledger: FullAuditLedger = {
-        scannerVersion: this.scannerVersion,
+        scannerVersion: markedLedgerScannerVersion(this.scannerVersion),
         snapshots,
         expectedTagDomain: unionTags(state.expectedTagDomain, snapshots.map((snapshot) => snapshot.tag)),
         invalidationEpoch: state.invalidationEpoch,
@@ -810,7 +863,14 @@ export class GlobalCompletenessReconciler {
       while (next < stop) {
         const snapshot = ledger.snapshots[next];
         if (snapshot === undefined) throw new Error("full_audit_ledger_snapshot_missing");
-        const walked = await this.walkPartition(serviceId, snapshot, undefined, nowMs, lease);
+        const walked = await this.walkPartition(
+          serviceId,
+          snapshot,
+          undefined,
+          nowMs,
+          lease,
+          this.retainedTag(state, snapshot.tag),
+        );
         completed.push(walked.cursorTag);
         scanned += walked.scannedObligations;
         findings += walked.findingCount;
@@ -1215,12 +1275,15 @@ export class GlobalCompletenessReconciler {
     previous: CompletenessCursorTag | undefined,
     nowMs: number,
     lease: CompletenessLease,
+    retainedBound?: CompletenessCursorTag,
   ): Promise<PartitionWalk> {
     const source = this.tags.get(scopeIdFor(this.tags, {
       serviceId: snapshot.serviceId,
       doClass: "tag",
       identity: snapshot.tag,
     })) as unknown as TagSourceStub;
+    // Full audit leaves `previous` unset so the walk still starts at sequence 0.
+    // `retainedBound` is a separate comparison against the proven cursor.
     const priorBound = previous?.boundSequence ?? 0;
     let afterSequence = priorBound > 0 ? priorBound - 1 : 0;
     let finished = false;
@@ -1249,6 +1312,10 @@ export class GlobalCompletenessReconciler {
             (obligation.eventId !== previous.boundEventId || obligation.eventDigest !== previous.boundDigest)) {
             throw new ProofContradiction(`source_bound_contact_mismatch:${snapshot.tag}`);
           }
+          if (retainedBound !== undefined && obligation.obligationSequence === retainedBound.boundSequence &&
+            (obligation.eventId !== retainedBound.boundEventId || obligation.eventDigest !== retainedBound.boundDigest)) {
+            throw new ProofContradiction(`source_bound_contact_mismatch:${snapshot.tag}`);
+          }
           let joined: boolean;
           try {
             joined = this.options.globalReceiptMatcher === undefined
@@ -1269,8 +1336,12 @@ export class GlobalCompletenessReconciler {
           if (!joined) {
             await this.appendObligationFinding(snapshot.serviceId, snapshot.tag, obligation, nowMs);
             findings += 1;
+            const belowRetained = retainedBound !== undefined &&
+              obligation.obligationSequence <= retainedBound.boundSequence;
             if (obligation.obligationSequence > priorBound) suffixFindings += 1;
-            else throw new ProofContradiction(`global_proof_missing_below_bound:${snapshot.tag}:${obligation.obligationSequence}`);
+            if (obligation.obligationSequence <= priorBound || belowRetained) {
+              throw new ProofContradiction(`global_proof_missing_below_bound:${snapshot.tag}:${obligation.obligationSequence}`);
+            }
           }
         }
         if (!page.hasMore) finished = true;
@@ -1591,6 +1662,8 @@ export class GlobalCompletenessReconciler {
     if (serviceId.length === 0 || tag.length === 0 || !Number.isSafeInteger(obligationSequence) || obligationSequence < 1) {
       throw new Error("g44_coverage_obligation_invalid_identity");
     }
+    const incomplete = await this.coverageDuringIncompleteAudit(serviceId, tag, obligationSequence, nowMs);
+    if (incomplete !== null) return incomplete;
     const decision = await this.coverage(serviceId, nowMs);
     if (decision.kind !== "SETTLED" || cursorIncludesObligation(decision.health.cursorJson, serviceId, tag, obligationSequence)) {
       return decision;
@@ -1602,6 +1675,84 @@ export class GlobalCompletenessReconciler {
       reason: `obligation_not_in_settled_cursor:${tag}:${obligationSequence}`,
       partitionTag: tag,
       observedAt: decision.observedAt,
+    };
+  }
+
+  /**
+   * One SELECT of health plus the in-flight ledger. Returns null when the
+   * incomplete-audit shortcut does not apply, so callers keep the service-wide
+   * coverage decision.
+   */
+  private async coverageDuringIncompleteAudit(
+    serviceId: string,
+    tag: string,
+    obligationSequence: number,
+    nowMs: number,
+  ): Promise<GlobalCompletenessCoverage | null> {
+    if (!Number.isSafeInteger(nowMs) || !(await this.hasIncrementalSchema())) return null;
+    const row = await this.database.prepare(
+      `SELECT health.service_id, health.scanner_version, health.status, health.cursor_json,
+              health.last_full_scan_at, health.last_proof_refresh_at, health.last_error, health.updated_at,
+              health.resume_eligible, health.checkpoint_provenance, health.expected_tag_domain,
+              health.expected_tag_domain_valid, health.invalidation_epoch,
+              ledger.scanner_version AS ledger_scanner_version,
+              ledger.invalidation_epoch AS ledger_invalidation_epoch
+         FROM serialized_dcb_completeness_scanner_health AS health
+         LEFT JOIN serialized_dcb_completeness_full_audit_ledger AS ledger
+           ON ledger.service_id = health.service_id
+        WHERE health.service_id = ?`,
+    ).bind(serviceId).first<D1Row>();
+    if (row === null) return null;
+    const status = asString(row.status, "scanner_health.status");
+    const lastError = asNullableString(row.last_error, "scanner_health.last_error");
+    const lastFullScanAt = asNullableNumber(row.last_full_scan_at, "scanner_health.last_full_scan_at");
+    const updatedAt = asNumber(row.updated_at, "scanner_health.updated_at");
+    const cursorJson = asNullableString(row.cursor_json, "scanner_health.cursor_json");
+    const domain = parseStringArray(row.expected_tag_domain);
+    const ledgerVersion = asNullableString(row.ledger_scanner_version, "ledger.scanner_version");
+    const ledgerEpoch = asNullableNumber(row.ledger_invalidation_epoch, "ledger.invalidation_epoch");
+    const healthEpoch = asNumber(row.invalidation_epoch, "scanner_health.invalidation_epoch");
+    const authority = retainedAuthorityCursor(this.scannerVersion, {
+      resumeEligible: row.resume_eligible === 1,
+      checkpointProvenance: typeof row.checkpoint_provenance === "string" ? row.checkpoint_provenance : null,
+      healthScannerVersion: asString(row.scanner_version, "scanner_health.scanner_version"),
+      expectedTagDomainValid: row.expected_tag_domain_valid === 1 && domain !== null,
+      cursorJson,
+    });
+    const marked = ledgerVersion === markedLedgerScannerVersion(this.scannerVersion) && ledgerEpoch === healthEpoch;
+    const fresh = lastFullScanAt !== null && nowMs - lastFullScanAt <= HARD_AUDIT_AGE_MS &&
+      nowMs - updatedAt <= G44_HEALTH_STALE_AFTER_MS;
+    if (status !== "STALE" || lastError !== "full_audit_incomplete" || authority === null || !marked || !fresh) {
+      return null;
+    }
+    const health: GlobalCompletenessHealthRecord = {
+      serviceId: asString(row.service_id, "scanner_health.service_id"),
+      scannerVersion: asString(row.scanner_version, "scanner_health.scanner_version"),
+      status: "STALE",
+      cursorJson,
+      lastSettledFrontierSuid: settledFrontierFromCursor(cursorJson),
+      lastFullScanAt,
+      lastProofRefreshAt: asNullableNumber(row.last_proof_refresh_at, "scanner_health.last_proof_refresh_at"),
+      lastError,
+      updatedAt,
+    };
+    if (!cursorIncludesObligation(cursorJson, serviceId, tag, obligationSequence)) {
+      return {
+        kind: "BLOCK/UNSETTLED",
+        health,
+        frontierSuid: health.lastSettledFrontierSuid,
+        reason: `obligation_not_in_settled_cursor:${tag}:${obligationSequence}`,
+        partitionTag: tag,
+        observedAt: updatedAt,
+      };
+    }
+    return {
+      kind: "SETTLED",
+      health,
+      frontierSuid: health.lastSettledFrontierSuid,
+      reason: null,
+      partitionTag: null,
+      observedAt: updatedAt,
     };
   }
 
