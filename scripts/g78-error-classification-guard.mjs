@@ -36,6 +36,11 @@ const classifications = Object.freeze({
   invalid_read_snapshot: { class: "malformed-or-unknown", action: "do not trust or blindly retry the snapshot" },
   http_error: { class: "malformed-or-unknown", action: "inspect the typed status/code; never infer definiteness from 5xx" },
   partial_write: { class: "definite-refusal", action: "reconcile the committed/failed facts; never blindly retry" },
+  repair_fence_held: {
+    class: "definite-refusal",
+    action: "stop command replay; clear the durable fence via the operator/repair path; never blindly retry",
+    exactKind: "rejected",
+  },
   projection_unavailable: { class: "deadline-or-unknown", action: "renew the read budget before retrying projection work" },
   query_handler_failed: {
     class: "deadline-or-unknown",

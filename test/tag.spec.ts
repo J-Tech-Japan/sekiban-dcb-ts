@@ -119,11 +119,11 @@ async function rejectionReason(response: Response): Promise<string> {
   return (await responseJson<Rejection>(response)).reason;
 }
 
-async function internalError(response: Response): Promise<void> {
-  expect(response.status).toBe(500);
+async function fenceHeldError(response: Response): Promise<void> {
+  expect(response.status).toBe(409);
   expect(response.headers.get("content-type")).toBe("application/json; charset=utf-8");
   const body = await responseJson<{ error: string; code: string }>(response);
-  expect(body.code).toBe("internal_error");
+  expect(body.code).toBe("repair_fence_held");
   expect(body.error.length).toBeGreaterThan(0);
 }
 
@@ -441,12 +441,12 @@ describe("TagDurableObject", () => {
     expect(await state(scope)).toEqual(beforeDuplicate);
 
     // A non-duplicate gets the fence result before token/admission or guard.
-    await internalError(await post(scope, "/append", {
+    await fenceHeldError(await post(scope, "/append", {
       attemptId: "foreign",
       epoch: 0,
       candidates: [candidate(scope, "blocked", suid("suid-00000000000000000000000000000002"))],
     }));
-    await internalError(await acquire(scope, "blocked-acquire", 0, suid("suid-00000000000000000000000000000001")));
+    await fenceHeldError(await acquire(scope, "blocked-acquire", 0, suid("suid-00000000000000000000000000000001")));
 
     // Clearing a key never clears another key, so the gate remains closed.
     expect((await post(scope, "/fence/clear", {
@@ -462,7 +462,7 @@ describe("TagDurableObject", () => {
       epoch: 1,
     })).status).toBe(200);
     expect((await state(scope)).version).toBe(afterExactClear.version);
-    await internalError(await post(scope, "/append", {
+    await fenceHeldError(await post(scope, "/append", {
       attemptId: "still-blocked",
       epoch: 0,
       candidates: [candidate(scope, "still-blocked", suid("suid-00000000000000000000000000000002"))],
@@ -486,7 +486,7 @@ describe("TagDurableObject", () => {
       epoch: 1,
     })).status).toBe(201);
     expect((await post(expiryScope, "/debug/clock", { nowMs: held.expiresAt + 1 })).status).toBe(200);
-    await internalError(await acquire(expiryScope, "later-owner", 1));
+    await fenceHeldError(await acquire(expiryScope, "later-owner", 1));
     expect((await state(expiryScope)).activeReservation).toBeNull();
 
     const rotationScope = newScope();
@@ -529,9 +529,9 @@ describe("TagDurableObject", () => {
       }),
     ]);
     expect(installed.status).toBe(201);
-    expect([201, 500]).toContain(appended.status);
-    if (appended.status === 500) {
-      await internalError(appended);
+    expect([201, 409]).toContain(appended.status);
+    if (appended.status === 409) {
+      await fenceHeldError(appended);
     }
 
     expect((await post(scope, "/fence/install", {
@@ -548,7 +548,7 @@ describe("TagDurableObject", () => {
       }),
     ]);
     expect(cleared.status).toBe(200);
-    await internalError(stillBlocked);
+    await fenceHeldError(stillBlocked);
     expect((await state(scope)).fences).toEqual([{ reason: "race-b", attemptId: "fence-b", epoch: 1 }]);
   }, 3_000);
 });

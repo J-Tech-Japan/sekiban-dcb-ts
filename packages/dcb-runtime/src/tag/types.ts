@@ -1,6 +1,8 @@
 export const RESERVATION_WINDOW_MS = 30_000;
 export const PARTIAL_WRITE_FENCE_REASON = "partial_write";
 export const SEGMENT_ROTATION_FENCE_REASON = "segment_rotation";
+/** Public/internal code when any durable fence closes the write/acquire gate. */
+export const REPAIR_FENCE_HELD_CODE = "repair_fence_held";
 
 export interface TagEpoch {
   attemptId: string;

@@ -21,6 +21,7 @@ const SAFE_MESSAGES: Readonly<Record<string, string>> = Object.freeze({
   invalid_query_response: "The query response was invalid",
   invalid_read_snapshot: "The read snapshot was invalid",
   partial_write: "The command was partially written",
+  repair_fence_held: "Tag writes are unavailable while a durable fence is held",
   projection_unavailable: "The mapped query projection is unavailable",
   query_handler_failed: "The query handler failed.",
   query_params_encode_failed: "The query parameters could not be encoded.",

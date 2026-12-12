@@ -15,7 +15,7 @@ import type { DeliveryClass } from "../downstream/Doorbell";
 import { canonicalEventType } from "../eventIdentity";
 import { createUuidV7, serializedEventMetadata, writeTimestampUtc } from "../eventRecord";
 import { assertSortableUniqueId } from "../allocator/SortableUniqueId";
-import { PARTIAL_WRITE_FENCE_REASON } from "../tag/types";
+import { PARTIAL_WRITE_FENCE_REASON, REPAIR_FENCE_HELD_CODE } from "../tag/types";
 import {
   beginWorkerInvocationObservation,
   CommitTrace,
@@ -122,6 +122,8 @@ interface AppendAttempt {
    * remain the existing durable partial-write/fence outcome below.
    */
   readonly registrationUnavailableTags: readonly string[];
+  /** Last failure `code` from each pending tag's final append attempt. */
+  readonly pendingFailureCodeByTag: ReadonlyMap<string, string | undefined>;
   /** Internal Tag response header; the V1 JSON body remains unchanged. */
   readonly globalAdmission: GlobalAdmissionStatus;
   /**
@@ -749,7 +751,21 @@ export class CommitWorker {
     if (writes.pendingTags.length > 0) {
       // Cancel is deliberately best effort: a cancellation error cannot
       // replace the primary partial-write outcome or delete a committed row.
-      await this.cancelReservations(input.allTags, attemptId, fault, traceState?.scope);
+      const cleanup = await this.cancelReservations(input.allTags, attemptId, fault, traceState?.scope);
+      // Zero-commit path where every pending tag already holds a durable fence:
+      // do not install another partial_write fence or mislabel as partial_write (#351).
+      // Evaluate before installPartialWriteFences (unlike registrationUnavailable).
+      const everyPendingFenceHeld = writes.pendingTags.every(
+        (tag) => writes.pendingFailureCodeByTag.get(tag) === REPAIR_FENCE_HELD_CODE,
+      );
+      if (writes.committedTags.size === 0 && everyPendingFenceHeld) {
+        if (cleanup.failedTags.length === 0) await releasePermit();
+        return responseWithAttempt(
+          error(409, REPAIR_FENCE_HELD_CODE, "Tag writes are unavailable while a durable fence is held"),
+          attemptId,
+          fault !== undefined,
+        );
+      }
       // A missing participant must retain a tag-local, durable partial fact.
       // This is the direct replacement for Journal reconciliation's
       // /fence/install loop: G44 can discover the incomplete source universe
@@ -1006,7 +1022,10 @@ export class CommitWorker {
         continue;
       }
       const code = isObject(body) && typeof body.code === "string" ? body.code : undefined;
-      if (response.status === 500 && code === "internal_error") {
+      if (
+        (response.status === 409 && code === REPAIR_FENCE_HELD_CODE) ||
+        (response.status === 500 && code === "internal_error")
+      ) {
         failure ??= {
           outcome: "FAILED",
           failureCause: "guard-rejection",
@@ -1201,6 +1220,9 @@ export class CommitWorker {
       registrationUnavailableTags: pending.filter(
         (tag) => lastFailureCodeByTag.get(tag) === "partition_registration_unavailable",
       ),
+      pendingFailureCodeByTag: new Map(
+        pending.map((tag) => [tag, lastFailureCodeByTag.get(tag)] as const),
+      ),
       globalAdmission,
       tagWriteFacts,
     };
@@ -1296,7 +1318,9 @@ export class CommitWorker {
       ? error(400, "consistency_conflict", "serialized commit was refused by a consistency reservation")
       : failure.failureCause === "reservation-timeout"
         ? error(504, "timeout", "serialized commit timed out")
-        : error(500, "internal_error", "serialized commit failed before writing requested records");
+        : failure.failureCause === "guard-rejection"
+          ? error(409, REPAIR_FENCE_HELD_CODE, "Tag writes are unavailable while a durable fence is held")
+          : error(500, "internal_error", "serialized commit failed before writing requested records");
     return {
       response: responseWithAttempt(response, attemptId, fault !== undefined),
       resolved: cleanup.failedTags.length === 0,

@@ -1,5 +1,6 @@
 import {
   PARTIAL_WRITE_FENCE_REASON,
+  REPAIR_FENCE_HELD_CODE,
   RESERVATION_WINDOW_MS,
   SEGMENT_ROTATION_FENCE_REASON,
   type TagConsistencyEntry,
@@ -1138,10 +1139,10 @@ function isFenceGateClosed(record: TagRecord): boolean {
 
 function fenceGateRejected(): OperationResult {
   return {
-    status: 500,
+    status: 409,
     body: {
-      error: "Tag writes are unavailable while a durable repair fence is held",
-      code: "internal_error",
+      error: "Tag writes are unavailable while a durable fence is held",
+      code: REPAIR_FENCE_HELD_CODE,
     },
   };
 }

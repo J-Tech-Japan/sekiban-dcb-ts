@@ -103,11 +103,15 @@ Multi-tag work is best effort, not atomic across tags. Zero or more Tags can
 commit while other Tags fail. The `partial_write` result reports zero or more
 written tags and missing facts, and the durable partial fact is the tag-local
 fence plus the `partial_write` body. It is not retryable by replaying the
-command. Repair runs only from an explicit Journal workset supplied by the
+command. While any durable fence is held on a tag, further appends and
+consistency acquires on that tag fail with `repair_fence_held` (409) and do
+not install another `partial_write` fence when no tag committed in that
+attempt. Clearing a fence is an operator/repair action for that fence reason;
+there is no automatic end-to-end heal in this runtime. Repair of a true
+partial still runs only from an explicit Journal workset supplied by the
 operator after inspecting fresh Tag facts; the runtime ships no public route
-that creates a Journal `PARTIAL` workset, and there is no automatic end-to-end
-repair path. Do not infer completion from a Journal observation, a Queue
-acknowledgement, or a derived view.
+that creates a Journal `PARTIAL` workset. Do not infer completion from a
+Journal observation, a Queue acknowledgement, or a derived view.
 
 When the host supplies a maximum SUID, safe materialized-view catch-up requires
 a source-complete frontier bounded by that maximum and ordered advancement.
@@ -355,6 +359,7 @@ never automatically replayed.
 | `committed` | Commit outcome accepted by the executor; no failure code | Yes. Commit path after dispatch; every requested Tag append accepted and its local event/outbox/receipt is durable. Derived delivery may still lag. | A preceding conflict may have used the configured retry; no further automatic retry. | Use the response. Read through the safe/unsafe visibility contract when a view must catch up; no repair is implied. |
 | `noop` | Domain decision or executor's no-candidate check; normally no code | No. Read/command path before commit dispatch. | No retry for this kind. | Do nothing, or show the domain reason. |
 | `rejected` — domain reject, `command_rejected`, `credential.rejected` | Domain decision or executor classification of a definite refusal | A domain reject is before dispatch and carries the V1 reject code or an application code. A definite server refusal of a dispatched commit (`command_rejected` or `credential.rejected`) states that no write happened. | No retry for this kind. | Fix the command, credentials, or policy and let the caller decide whether to try again; do not replay unchanged input automatically. |
+| `rejected` — `repair_fence_held` | Tag fence gate on append or consistency acquire; CommitWorker zero-commit already-fenced path | No accepted Tag append in this attempt. A durable fence already blocks the tag. | No automatic retry. | Stop command replay. Clear the fence through the appropriate operator/repair path for that fence reason; do not treat this as a new `partial_write`. |
 | `conflict` — `consistency_conflict` | Commit reservation outcome or executor classification | No accepted Tag append. The reservation refusal is on the commit path before Tag append; cleanup is a separate durable action. | Yes, only this kind is retried: one default retry for `SekibanExecutor`, zero default and a one-retry cap for `ClaimLedgerExecutor`; snapshot-only is zero. ClaimLedger also retries a read conflict. | Retry with fresh claims when the command is safe to repeat. If the conflict remains, stop and surface it. |
 | `partial` — `partial_write` | Commit outcome after Tag fan-out | Yes. Commit path after dispatch; zero or more Tag transactions may have committed and other Tags may not. The result carries written/missing facts and `retryable: false`; written tags may be empty. | No automatic retry. | Stop command replay. Inspect fresh Tag facts and use an explicit operator-supplied Journal workset for repair; preserve the original partial outcome. |
 | `timeout` — `aborted` | Executor classification of caller cancellation or abort | A read or pre-dispatch command has no application write; if a commit was dispatched, the write may have happened. | No automatic retry. | Stop automatic work. If dispatch may have happened, reconcile; never blindly reissue. |

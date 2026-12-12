@@ -81,6 +81,7 @@ const g86ParityRows: readonly G86ParityRow[] = [
   { reply: "2xx", commit: async () => ({ status: 200, body: { writtenEvents: [] } }), expected: { kind: "committed", status: 200 } },
   { reply: "409 no code", commit: async () => ({ status: 409, body: { error: "conflict" } }), expected: { kind: "conflict", code: "consistency_conflict", status: 409 } },
   { reply: "409 consistency_conflict", commit: async () => ({ status: 409, body: { code: "consistency_conflict", error: "conflict" } }), expected: { kind: "conflict", code: "consistency_conflict", status: 409 } },
+  { reply: "409 repair_fence_held", commit: async () => ({ status: 409, body: { code: "repair_fence_held", error: "fenced" } }), expected: { kind: "rejected", code: "repair_fence_held", status: 409 } },
   { reply: "400 no code", commit: async () => ({ status: 400, body: { error: "bad request" } }), expected: { kind: "transport", code: "http_error", status: 400 } },
   { reply: "400 command_rejected", commit: async () => ({ status: 400, body: { code: "command_rejected", error: "rejected" } }), expected: { kind: "rejected", code: "command_rejected", status: 400 } },
   { reply: "422 unknown code", commit: async () => ({ status: 422, body: { code: "g86_unknown_code", error: "unknown" } }), expected: { kind: "transport", code: "transport", status: 422 } },
