@@ -4,6 +4,10 @@
 
 ### @sekiban/dcb-runtime
 
+- Pending Tag outbox obligations arm the DO alarm (and wake alarm auto-drain)
+  only when `AUTO_DRAIN_OUTBOX=true` and a usable Queue or ready doorbell
+  transport is present. Drain-on without transport stays idle like drain-off
+  (#348, follow-up to #343).
 - When any durable Tag fence is held, append and consistency acquire reject with
   `409 repair_fence_held`. A zero-commit command whose every pending tag already
   failed that way does not install another `partial_write` fence or return

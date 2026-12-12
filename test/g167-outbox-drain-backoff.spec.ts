@@ -554,6 +554,9 @@ describe("SDT-G167 outbox drain backoff", () => {
       const armed = await runInDurableObject(tagStub(value), async (instance, state) => {
         const tagRuntime = instance as unknown as TagRuntime;
         tagRuntime.env.AUTO_DRAIN_OUTBOX = "true";
+        // #348: outbox dues arm only with usable transport; give Queue so this
+        // G162 drain-on pin still exercises the auto-drain half of the gate.
+        tagRuntime.env.DOWNSTREAM_QUEUE = { send: async () => undefined } as unknown as Queue<DownstreamOutboxMessage>;
         return state.storage.transaction(async (txn) => {
           await tagRuntime.rearmScheduler(txn);
           return state.storage.getAlarm();

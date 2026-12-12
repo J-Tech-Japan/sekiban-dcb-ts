@@ -3139,14 +3139,32 @@ export class TagDurableObject implements DurableObject {
     }
   }
 
+  /**
+   * Whether pending outbox dues may arm the DO alarm / wake auto-drain.
+   * Must never throw: nextSqlAlarmDue runs inside write/rearm/runAlarm storage
+   * transactions. Reuses env-level readiness only (runAlarm drains with
+   * undefined domainDeliveryClass). Fail-fast / misconfig → false (#348).
+   */
+  private shouldArmOutboxObligationAlarm(): boolean {
+    if (this.env.AUTO_DRAIN_OUTBOX !== "true") return false;
+    if (this.env.DOWNSTREAM_QUEUE !== undefined) return true;
+    try {
+      const config = readDirectDoorbellConfig(this.env as unknown as Record<string, unknown>);
+      const preflight = preflightDirectDoorbell(config, config.allowedViews.length);
+      return preflight.status === "ready" && this.env.DOWNSTREAM_DOORBELL !== undefined;
+    } catch {
+      return false;
+    }
+  }
+
   private nextSqlAlarmDue(): number | null {
     const sql = this.sqlStorage();
     if (sql === undefined) return this.fallbackRecord?.alarmDueAt ?? null;
     // Pending outbox obligations schedule the DO alarm only when auto-drain is
-    // armed. With AUTO_DRAIN_OUTBOX unset/false, runAlarm never drains them, so
-    // including their next_attempt_at would re-arm to a past due forever (#343).
+    // armed AND a usable Queue or ready doorbell transport is present (#343 /
+    // #348). Drain-off or transport-less would re-arm forever without delivery.
     // Obligations remain durable and scannable either way.
-    const includeOutboxObligations = this.env.AUTO_DRAIN_OUTBOX === "true";
+    const includeOutboxObligations = this.shouldArmOutboxObligationAlarm();
     const row = sql.exec<SqlRow>(`
       SELECT MIN(due_at) AS due_at FROM (
         SELECT alarm_due_at AS due_at FROM tag_reservation
@@ -5052,13 +5070,14 @@ export class TagDurableObject implements DurableObject {
     }
     if (
       due.retryDue &&
-      this.env.AUTO_DRAIN_OUTBOX === "true" &&
+      this.shouldArmOutboxObligationAlarm() &&
       due.tag !== undefined &&
       isNonEmptyString(due.serviceId)
     ) {
       // Delivery is outside the storage transaction. Each selected obligation
       // already has a retry timestamp, and per-row failures cannot starve
-      // sibling rows or reservation expiry.
+      // sibling rows or reservation expiry. Same transport gate as alarm arm
+      // so a reservation/registration wake does not claim without delivery (#348).
       await this.autoDrainOutbox(due.tag, due.serviceId, undefined, OBLIGATION_ALARM_BATCH_LIMIT).catch(() => undefined);
     }
     return due.record;
