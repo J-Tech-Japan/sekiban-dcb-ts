@@ -19,6 +19,7 @@ export const FAILURE_KINDS: Readonly<Record<string, FailureKind>> = Object.freez
   projection_unavailable: "unavailable",
   read_unavailable: "unavailable",
   partial_write: "partial",
+  repair_fence_held: "rejected",
   consistency_conflict: "conflict",
   transport: "transport",
   http_error: "transport",

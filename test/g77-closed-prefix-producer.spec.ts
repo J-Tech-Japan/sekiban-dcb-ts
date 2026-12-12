@@ -345,13 +345,16 @@ describe("SDT-G77 current closed-prefix scenarios", () => {
         fault: "tag-append-last",
         consistencyHeads: [headB, headA],
       }));
-      expect(second.status).toBe(500);
+      // After the first partial fences the missing tag, the reverse-order
+      // retry hits the fence on acquire and returns repair_fence_held (#351/G170).
+      expect(second.status).toBe(409);
+      expect((await second.json<{ code: string }>()).code).toBe("repair_fence_held");
       const caps = await probeG77Capabilities(serviceId);
       if (caps.reconcileNowRoute) {
         await triggerReconcile(serviceId);
         await triggerReconcile(serviceId);
       }
-      record(g77Receipt("A05", "both race orders retain durable facts", {
+      record(g77Receipt("A05", "both race orders retain durable facts; reverse retry is fence-held", {
         firstStatus: first.status,
         secondStatus: second.status,
       }));

@@ -475,22 +475,23 @@ describe("Serialized V1 commit worker", () => {
     )).status).toBe(404);
   });
 
-  it("G5: an ordinary commit to a fenced tag with zero durable records reports a detectable partial", async () => {
+  it("G5: an ordinary commit to a fenced tag with zero durable records returns repair_fence_held", async () => {
     const fencedTag = newTag("ordinary-fenced");
     expect((await tagPost(fencedTag, "/fence/install", {
       reason: "partial_write",
       attemptId: "repair-owner",
       epoch: 1,
     })).status).toBe(201);
+    const fencesBefore = (await tagState(fencedTag)).fences.length;
 
     const response = await commit({
       version: 1,
       eventCandidates: [candidate("ZmVuY2Vk", "Blocked", [fencedTag])],
       consistencyTags: [],
     });
-    const partial = await expectSection6Error<Section6Error & { partial: { eventsDeleted: boolean; writtenTags: string[]; missingTags: string[] } }>(response, 500, "partial_write");
-    expect(partial.partial).toMatchObject({ eventsDeleted: false, writtenTags: [], missingTags: [fencedTag] });
+    await expectSection6Error(response, 409, "repair_fence_held");
     expect((await tagState(fencedTag)).events).toEqual([]);
+    expect((await tagState(fencedTag)).fences.length).toBe(fencesBefore);
   });
 
   it("G5 boundary 6: HTTP returns the direct tag-local partial report without a Journal PARTIAL record", async () => {

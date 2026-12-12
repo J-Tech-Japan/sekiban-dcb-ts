@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### @sekiban/dcb-runtime
+
+- When any durable Tag fence is held, append and consistency acquire reject with
+  `409 repair_fence_held`. A zero-commit command whose every pending tag already
+  failed that way does not install another `partial_write` fence or return
+  `partial_write`. True multi-tag partials still fence per attempt. Clearing a
+  fence remains an operator/repair action (#351).
+
+### @sekiban/dcb-client
+
+- Classify `repair_fence_held` as `rejected` (no automatic retry).
+
 ## @sekiban/dcb-domain 0.3.3 (matched release)
 
 These package versions are release candidates until the separate maintainer

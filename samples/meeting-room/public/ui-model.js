@@ -35,6 +35,7 @@ export function visibilityState({ commitSortableUniqueId, lastSortedUniqueId, st
 export function commandOutcome(status, body) {
   const kind = body && typeof body.kind === "string" ? body.kind : undefined;
   const code = body && typeof body.code === "string" ? body.code : undefined;
+  if (code === "repair_fence_held") return "rejected";
   if (kind === "conflict" || status === 409 || code === "consistency_conflict") return "conflict";
   if (kind === "partial" || code === "partial_write") return "partial";
   if (kind === "rejected" || kind === "invalid" || (status >= 400 && status < 500)) return "rejected";

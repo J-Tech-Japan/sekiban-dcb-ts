@@ -500,6 +500,13 @@ export function createRuntimeCommitPort(
       const body = await responseBody(response);
       if (response.ok) return { kind: "accepted" };
       const code = typeof body?.code === "string" ? body.code : undefined;
+      if (code === "repair_fence_held") {
+        return {
+          kind: "rejected",
+          code,
+          ...(typeof body?.error === "string" ? { reason: body.error } : {}),
+        };
+      }
       if (code === "consistency_conflict" || response.status === 409) {
         return { kind: "consistency-conflict" };
       }
