@@ -1,6 +1,6 @@
 {
   "name": "@sekiban/dcb-cloudflare",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "private": false,
   "description": "Optional Cloudflare composition helper. Mounts Sekiban storage beside the caller's own Worker. Not an application and not part of the matched set.",
   "license": "Elastic-2.0",
@@ -44,7 +44,7 @@
     "provenance": true
   },
   "dependencies": {
-    "@sekiban/dcb-runtime": "0.3.2"
+    "@sekiban/dcb-runtime": "0.3.3"
   },
   "peerDependencies": {
     "@cloudflare/workers-types": "^5.20260820.1"

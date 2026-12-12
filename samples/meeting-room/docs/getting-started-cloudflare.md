@@ -161,11 +161,11 @@ To reuse short demo IDs after verify seed / conflicts:
 
 | Package | npm | Sample dependency |
 |---------|-----|-------------------|
-| `@sekiban/dcb-core` | `0.3.2` | workspace link while developing in this repo |
-| `@sekiban/dcb-domain` | `0.3.2` | via domain authoring / client |
-| `@sekiban/dcb-client` | `0.3.2` | workspace link while developing in this repo |
-| `@sekiban/dcb-runtime` | `0.3.2` | workspace link while developing in this repo |
-| `@sekiban/dcb-cloudflare` | `0.2.2` | workspace link while developing in this repo; composition helper, not the application |
+| `@sekiban/dcb-core` | `0.3.3` | workspace link while developing in this repo |
+| `@sekiban/dcb-domain` | `0.3.3` | via domain authoring / client |
+| `@sekiban/dcb-client` | `0.3.3` | workspace link while developing in this repo |
+| `@sekiban/dcb-runtime` | `0.3.3` | workspace link while developing in this repo |
+| `@sekiban/dcb-cloudflare` | `0.2.3` | workspace link while developing in this repo; composition helper, not the application |
 
 The versions above are release candidates until the separate maintainer publish.
 

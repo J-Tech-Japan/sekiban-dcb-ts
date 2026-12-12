@@ -2,7 +2,27 @@
 
 ## Unreleased
 
-### @sekiban/dcb-runtime
+## @sekiban/dcb-domain 0.3.3 (matched release)
+
+These package versions are release candidates until the separate maintainer
+publish. They are not yet claimed available from npm by this prepare change.
+
+### @sekiban/dcb-core 0.3.3
+
+- Matched-set republish with no intended public API change.
+
+### @sekiban/dcb-domain 0.3.3
+
+- Matched-set republish with no intended public API change. Pins
+  `@sekiban/dcb-core` to the exact matched `0.3.3` release.
+
+### @sekiban/dcb-client 0.3.3
+
+- Matched-set republish with no intended public API change. Pins
+  `@sekiban/dcb-core` and `@sekiban/dcb-domain` to the exact matched `0.3.3`
+  release.
+
+### @sekiban/dcb-runtime 0.3.3
 
 - A finished full audit publishes `BLOCK` with `block_class=suffix` and keeps
   the completeness cursor only when both gates hold. Either the ledger
@@ -33,6 +53,24 @@
   16). Call that tick on a bounded timer. Do not drive `scheduled()` once
   per Queue batch. New tags outside the cursor stay BLOCK until the audit
   completes.
+- Pins `@sekiban/dcb-core` to the exact matched `0.3.3` release.
+
+### @sekiban/dcb-cloudflare 0.2.3
+
+- Matched helper republish with no intended public API change. Depends on
+  `@sekiban/dcb-runtime` `0.3.3` exactly.
+
+### @sekiban/create-dcb 0.2.3
+
+- Generated starters pin the matched set at `0.3.3` and permit
+  `@sekiban/dcb-cloudflare` from `^0.2.3`.
+
+### Migration from matched 0.3.2 and helper/creator 0.2.2
+
+- **No new migrations.** Completeness/outbox behavior from G166–G168 ships in
+  this matched set without additional pipeline-D1 schema steps beyond `0023`
+  and `0024` already required by `0.3.2`.
+- **Helper / creator:** bump compositions to helper `0.2.3`.
 
 ## @sekiban/dcb-domain 0.3.2 (matched release)
 

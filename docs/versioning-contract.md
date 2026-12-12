@@ -48,5 +48,5 @@ accept. A metadata-only scalar query accepts only `{}`. A metadata-only list
 query accepts only `PageNumber`, `PageSize`, `NewestFirst`, and `consistency`.
 This is a V1 request-acceptance rule. Response envelopes, event identities, and
 projector/query/materialized-view identity pairs stay the same. The typed query
-API is the matched `0.3.2` release-candidate package surface (publish pending). Matched `0.3.1` remains on npm until then.
+API is the matched `0.3.3` release-candidate package surface (publish pending). Matched `0.3.1` remains on npm until then.
 V1 wire identities are unchanged.
