@@ -88,6 +88,8 @@ export interface TagFence {
   reason: string;
   attemptId: string;
   epoch: number;
+  /** Unix ms when this fence row was first installed; absent/null on pre-G173 rows. */
+  installedAt?: number;
 }
 
 /** Bootstrap is intentionally separate from V1 append/reservation state. */

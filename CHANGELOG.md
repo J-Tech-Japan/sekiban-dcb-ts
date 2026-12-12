@@ -4,6 +4,11 @@
 
 ### @sekiban/dcb-runtime
 
+- Tag fences record optional `installedAt`. Operator `POST /fence/clear-orphan`
+  clears a locally-unwritten `partial_write` fence only with exact epoch,
+  `confirmedNoSiblingCommit: true`, and no local events or repair scope. No
+  alarm or env TTL auto-clear (#373, follow-up to #351). Reseal the G74
+  release surface for the `TagFence.installedAt` field.
 - When `DOWNSTREAM_QUEUE` is bound, alarm auto-drain degrades to Queue-only if
   the direct doorbell is fail-fast or misconfigured, so past-due obligations
   still claim and send instead of hot-rearming (#371, follow-up to #348).

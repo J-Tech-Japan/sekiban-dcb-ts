@@ -169,6 +169,10 @@ interface FenceInput extends EpochInput {
   reason: string;
 }
 
+interface OrphanFenceClearInput extends EpochInput {
+  confirmedNoSiblingCommit: true;
+}
+
 interface RepairAcquireInput {
   owner: string;
   leaseMs: number;
@@ -609,6 +613,17 @@ function fenceFrom(value: unknown): { value?: FenceInput; error?: string } {
     return { error: epoch.error ?? "reason is required" };
   }
   return { value: { ...epoch.value, reason: value.reason } };
+}
+
+function orphanFenceClearFrom(value: unknown): { value?: OrphanFenceClearInput; error?: string } {
+  const epoch = epochFrom(value);
+  if (epoch.value === undefined || !isObject(value)) {
+    return { error: epoch.error ?? "attemptId and epoch are required" };
+  }
+  if (value.confirmedNoSiblingCommit !== true) {
+    return { error: "confirmedNoSiblingCommit must be true" };
+  }
+  return { value: { ...epoch.value, confirmedNoSiblingCommit: true } };
 }
 
 function repairScopeItemFrom(value: unknown, tag: string): { value?: RepairScopeItem; error?: string } {
@@ -1501,6 +1516,9 @@ export class TagDurableObject implements DurableObject {
     if (request.method === "POST" && url.pathname === "/fence/clear") {
       return this.clearFence(tag, body);
     }
+    if (request.method === "POST" && url.pathname === "/fence/clear-orphan") {
+      return this.clearOrphanPartialWriteFence(tag, body);
+    }
     if (request.method === "POST" && url.pathname === "/repair/acquire") {
       return this.acquireRepairLease(tag, body);
     }
@@ -2187,15 +2205,21 @@ export class TagDurableObject implements DurableObject {
       attemptId: sqlString(row.attempt_id, "tag_tombstone.attempt_id"),
       epoch: sqlNumber(row.epoch, "tag_tombstone.epoch"),
     }));
-    const fences = sql.exec<SqlRow>("SELECT reason, attempt_id, epoch FROM tag_fence ORDER BY reason, attempt_id").toArray().map((row): TagFence => ({
+    const fences = sql.exec<SqlRow>("SELECT reason, attempt_id, epoch, installed_at FROM tag_fence ORDER BY reason, attempt_id").toArray().map((row): TagFence => ({
       reason: sqlString(row.reason, "tag_fence.reason"),
       attemptId: sqlString(row.attempt_id, "tag_fence.attempt_id"),
       epoch: sqlNumber(row.epoch, "tag_fence.epoch"),
+      ...(row.installed_at === null || row.installed_at === undefined
+        ? {}
+        : { installedAt: sqlNumber(row.installed_at, "tag_fence.installed_at") }),
     }));
-    const clearedFences = sql.exec<SqlRow>("SELECT reason, attempt_id, epoch FROM tag_cleared_fence ORDER BY reason, attempt_id").toArray().map((row): TagFence => ({
+    const clearedFences = sql.exec<SqlRow>("SELECT reason, attempt_id, epoch, installed_at FROM tag_cleared_fence ORDER BY reason, attempt_id").toArray().map((row): TagFence => ({
       reason: sqlString(row.reason, "tag_cleared_fence.reason"),
       attemptId: sqlString(row.attempt_id, "tag_cleared_fence.attempt_id"),
       epoch: sqlNumber(row.epoch, "tag_cleared_fence.epoch"),
+      ...(row.installed_at === null || row.installed_at === undefined
+        ? {}
+        : { installedAt: sqlNumber(row.installed_at, "tag_cleared_fence.installed_at") }),
     }));
     const bootstrap = sql.exec<SqlRow>("SELECT * FROM tag_bootstrap_admission WHERE singleton = 1").toArray()[0];
     const bootstrapAdmission: TagBootstrapAdmission | null = bootstrap === undefined ? null : {
@@ -3066,9 +3090,25 @@ export class TagDurableObject implements DurableObject {
       sql.exec("INSERT INTO tag_tombstone (attempt_id, epoch) VALUES (?, ?)", tombstone.attemptId, tombstone.epoch);
     }
     sql.exec("DELETE FROM tag_fence");
-    for (const fence of record.fences) sql.exec("INSERT INTO tag_fence (reason, attempt_id, epoch) VALUES (?, ?, ?)", fence.reason, fence.attemptId, fence.epoch);
+    for (const fence of record.fences) {
+      sql.exec(
+        "INSERT INTO tag_fence (reason, attempt_id, epoch, installed_at) VALUES (?, ?, ?, ?)",
+        fence.reason,
+        fence.attemptId,
+        fence.epoch,
+        fence.installedAt ?? null,
+      );
+    }
     sql.exec("DELETE FROM tag_cleared_fence");
-    for (const fence of record.clearedFences) sql.exec("INSERT INTO tag_cleared_fence (reason, attempt_id, epoch) VALUES (?, ?, ?)", fence.reason, fence.attemptId, fence.epoch);
+    for (const fence of record.clearedFences) {
+      sql.exec(
+        "INSERT INTO tag_cleared_fence (reason, attempt_id, epoch, installed_at) VALUES (?, ?, ?, ?)",
+        fence.reason,
+        fence.attemptId,
+        fence.epoch,
+        fence.installedAt ?? null,
+      );
+    }
 
     sql.exec("DELETE FROM tag_bootstrap_admission WHERE singleton = 1");
     if (record.bootstrapAdmission !== null) {
@@ -4189,7 +4229,13 @@ export class TagDurableObject implements DurableObject {
         };
       }
       record = advanceEpoch(record, input.attemptId, input.epoch);
-      const fence: TagFence = { reason: input.reason, attemptId: input.attemptId, epoch: input.epoch };
+      // Higher-epoch install restamps age; same-epoch path above keeps the old row.
+      const fence: TagFence = {
+        reason: input.reason,
+        attemptId: input.attemptId,
+        epoch: input.epoch,
+        installedAt: Date.now(),
+      };
       const updated = await this.commit(txn, record, {
         fences: withFence(record.fences, fence),
         clearedFences: withoutFence(record.clearedFences, input.reason, input.attemptId),
@@ -4223,12 +4269,86 @@ export class TagDurableObject implements DurableObject {
         return { ...rejected(epochError), body: { ...rejected(epochError).body as JsonObject, version: record.version } };
       }
       record = advanceEpoch(record, input.attemptId, input.epoch);
-      const fence: TagFence = { reason: input.reason, attemptId: input.attemptId, epoch: input.epoch };
+      const fence: TagFence = {
+        reason: input.reason,
+        attemptId: input.attemptId,
+        epoch: input.epoch,
+        ...(existing?.installedAt === undefined ? {} : { installedAt: existing.installedAt }),
+      };
       const updated = await this.commit(txn, record, {
         fences: withoutFence(record.fences, input.reason, input.attemptId),
         clearedFences: withFence(record.clearedFences, fence),
       });
       return { status: 200, body: { status: "fence-cleared", idempotent: false, version: updated.version } };
+    });
+    return json(result.body, result.status);
+  }
+
+  /**
+   * Operator clear for a locally-unwritten partial_write fence. Tag DO cannot
+   * prove cross-tag zero-commit; callers must set confirmedNoSiblingCommit.
+   * Exact epoch match only — does not advance like /fence/clear.
+   */
+  private async clearOrphanPartialWriteFence(tag: string, body: unknown): Promise<Response> {
+    const parsed = orphanFenceClearFrom(body);
+    if (parsed.value === undefined) {
+      return error(400, "invalid_orphan_fence_clear", parsed.error ?? "Invalid orphan fence clear request");
+    }
+    const input = parsed.value;
+    const result = await this.ctx.storage.transaction(async (txn): Promise<OperationResult> => {
+      const loaded = await this.recordFor(txn, tag);
+      const expiry = expireReservation(loaded.record);
+      let record = expiry.record;
+      const existing = fenceFor(record.fences, PARTIAL_WRITE_FENCE_REASON, input.attemptId);
+      const alreadyCleared = fenceFor(record.clearedFences, PARTIAL_WRITE_FENCE_REASON, input.attemptId);
+      if (existing === undefined) {
+        if (alreadyCleared !== undefined && alreadyCleared.epoch === input.epoch) {
+          record = await this.commitExpiryIfNeeded(txn, expiry);
+          return { status: 200, body: { status: "orphan-fence-cleared", idempotent: true, version: record.version } };
+        }
+        record = await this.commitExpiryIfNeeded(txn, expiry);
+        return {
+          status: 404,
+          body: {
+            code: "orphan_fence_not_found",
+            error: "no active partial_write fence for attempt",
+            version: record.version,
+          },
+        };
+      }
+      if (input.epoch !== existing.epoch) {
+        record = await this.commitExpiryIfNeeded(txn, expiry);
+        return {
+          ...rejected("stale_epoch"),
+          body: { ...rejected("stale_epoch").body as JsonObject, version: record.version },
+        };
+      }
+      const hasLocalEvents = record.events.some((event) => event.attemptId === input.attemptId);
+      const hasRepairScope = record.repairScope.some((item) => item.attemptId === input.attemptId);
+      if (hasLocalEvents || hasRepairScope) {
+        record = await this.commitExpiryIfNeeded(txn, expiry);
+        return {
+          status: 409,
+          body: {
+            code: "fence_not_locally_unwritten",
+            error: hasLocalEvents
+              ? "partial_write fence has local events for attempt"
+              : "partial_write fence has repair scope for attempt",
+            version: record.version,
+          },
+        };
+      }
+      const cleared: TagFence = {
+        reason: PARTIAL_WRITE_FENCE_REASON,
+        attemptId: input.attemptId,
+        epoch: existing.epoch,
+        ...(existing.installedAt === undefined ? {} : { installedAt: existing.installedAt }),
+      };
+      const updated = await this.commit(txn, record, {
+        fences: withoutFence(record.fences, PARTIAL_WRITE_FENCE_REASON, input.attemptId),
+        clearedFences: withFence(record.clearedFences, cleared),
+      });
+      return { status: 200, body: { status: "orphan-fence-cleared", idempotent: false, version: updated.version } };
     });
     return json(result.body, result.status);
   }

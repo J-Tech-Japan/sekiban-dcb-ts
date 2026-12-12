@@ -341,13 +341,14 @@ describe("Serialized V1 reads", () => {
 
     const durableMissing = await tagState(requestedMissingTag);
     expect(durableMissing.events).toEqual([]);
-    expect(durableMissing.fences).toContainEqual({
+    expect(durableMissing.fences).toContainEqual(expect.objectContaining({
       reason: "partial_write",
       attemptId,
       // G41 has no Journal owner epoch: the tag's local prepare/commit epoch
       // is the authority for the durable partial frontier.
       epoch: 0,
-    });
+      installedAt: expect.any(Number),
+    }));
 
     const latest = await read("tag-latest-sortable", { tag: report.partial.missingTags[0] });
     expect(latest.status).toBe(200);
