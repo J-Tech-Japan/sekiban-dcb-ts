@@ -4022,10 +4022,35 @@ export class TagDurableObject implements DurableObject {
     const domainClass = domainDeliveryClass === undefined
       ? undefined
       : readDomainDeliveryClass({ DOMAIN_DELIVERY_CLASS: domainDeliveryClass });
-    const config = readDirectDoorbellConfig(this.env as unknown as Record<string, unknown>, domainClass);
-    const preflight = preflightDirectDoorbell(config, config.allowedViews.length);
-    if (preflight.status === "fail-fast") {
-      throw new Error(`direct_doorbell_preflight_failed:${preflight.reason}`);
+    const queue = this.env.DOWNSTREAM_QUEUE;
+    // When Queue is bound, never throw on doorbell config/preflight before
+    // claim: that leaves past-due obligations hot-rearming after runAlarm
+    // already scheduled the next wake (#371 / G171 follow-up). Degrade to
+    // Queue-only. Without Queue, keep fail-fast throw (append remains authority).
+    let config: ReturnType<typeof readDirectDoorbellConfig> | undefined;
+    let preflight: ReturnType<typeof preflightDirectDoorbell> | undefined;
+    try {
+      config = readDirectDoorbellConfig(this.env as unknown as Record<string, unknown>, domainClass);
+      preflight = preflightDirectDoorbell(config, config.allowedViews.length);
+      if (preflight.status === "fail-fast") {
+        if (queue === undefined) {
+          throw new Error(`direct_doorbell_preflight_failed:${preflight.reason}`);
+        }
+        console.warn("direct_doorbell_status", {
+          status: "queued-degraded",
+          reason: preflight.reason,
+        });
+        preflight = undefined;
+        config = undefined;
+      }
+    } catch (failure) {
+      if (queue === undefined) throw failure;
+      console.warn("direct_doorbell_status", {
+        status: "queued-degraded",
+        reason: failure instanceof Error ? failure.message : String(failure),
+      });
+      config = undefined;
+      preflight = undefined;
     }
     const rows = preclaimedRows ?? await (async () => {
       const pending = await this.pendingOutbox(tag, serviceId, { nowMs: Date.now(), limit });
@@ -4036,11 +4061,12 @@ export class TagDurableObject implements DurableObject {
       return body.rows ?? [];
     })();
     const directReady =
+      preflight !== undefined &&
+      config !== undefined &&
       preflight.status === "ready" &&
       config.deliveryClass === "immediate-preferred" &&
       config.enabled &&
       this.env.DOWNSTREAM_DOORBELL !== undefined;
-    const queue = this.env.DOWNSTREAM_QUEUE;
     for (const row of rows) {
       // `row` is the object created by pendingOutbox. The bytes are captured
       // once for correlation/equality evidence and the exact same envelope is
@@ -4048,7 +4074,12 @@ export class TagDurableObject implements DurableObject {
       const envelopeBytes = downstreamEnvelopeBytes(row);
       const correlationId = deliveryCorrelationId(row, "fast");
       if (directReady && !skipDirect) await this.deliverDirectRows([row]);
-      if (!directReady && config.deliveryClass === "immediate-preferred" && config.enabled) {
+      if (
+        !directReady &&
+        config !== undefined &&
+        config.deliveryClass === "immediate-preferred" &&
+        config.enabled
+      ) {
         console.warn("direct_doorbell_status", {
           status: "queued-degraded",
           reason: "direct_doorbell_not_ready",

@@ -4,6 +4,9 @@
 
 ### @sekiban/dcb-runtime
 
+- When `DOWNSTREAM_QUEUE` is bound, alarm auto-drain degrades to Queue-only if
+  the direct doorbell is fail-fast or misconfigured, so past-due obligations
+  still claim and send instead of hot-rearming (#371, follow-up to #348).
 - Pending Tag outbox obligations arm the DO alarm (and wake alarm auto-drain)
   only when `AUTO_DRAIN_OUTBOX=true` and a usable Queue or ready doorbell
   transport is present. Drain-on without transport stays idle like drain-off
