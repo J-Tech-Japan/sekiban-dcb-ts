@@ -4,6 +4,10 @@
 
 ### @sekiban/dcb-runtime
 
+- Full-audit suffix/HEALTHY finish publishes health and deletes the full-audit
+  ledger in one D1 batch (DELETE guarded on the landed health row). After that
+  success, tag-state writes are best-effort and cannot clear the cursor (#377,
+  follow-up to #375). Reseals G74 surface for the new private finish helpers.
 - Full-audit finish callers `return await this.finishFullAudit(...)` so
   finish-time `ProofContradiction` enters `handleExtendedScanError` instead of
   rejecting the tick raw (#375, follow-up to #364).
