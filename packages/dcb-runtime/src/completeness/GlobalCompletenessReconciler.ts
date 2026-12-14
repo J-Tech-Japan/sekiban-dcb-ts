@@ -962,7 +962,8 @@ export class GlobalCompletenessReconciler {
       if (belowBoundChecked && retainedAuthority !== null) {
         const domain = unionTags(state.expectedTagDomain, snapshots.map((snapshot) => snapshot.tag));
         const priorByTag = new Map(retainedAuthority.tags.map((tag) => [tag.tag, tag]));
-        await this.writeExtendedHealth(serviceId, state, lease, {
+        // SDT-G175: atomic finish health + ledger consume; tag state best-effort after.
+        await this.publishNonInvalidatingFinishAndConsumeLedger(serviceId, state, lease, {
           status: "BLOCK",
           cursorJson: state.cursorJson,
           lastFullScanAt: state.lastFullScanAt,
@@ -973,14 +974,15 @@ export class GlobalCompletenessReconciler {
           expectedTagDomain: domain,
           expectedTagDomainValid: true,
           blockClass: "suffix",
-          invalidating: false,
           nowMs,
           completionAuditStartedAt: auditStartedAt,
         });
-        await this.deleteLedger(serviceId);
-        for (const tag of completedTags) {
-          await this.writeTagState(serviceId, priorByTag.get(tag.tag) ?? tag, nowMs, "suffix");
-        }
+        await this.writeTagStatesBestEffort(
+          serviceId,
+          completedTags.map((tag) => priorByTag.get(tag.tag) ?? tag),
+          nowMs,
+          "suffix",
+        );
         return { kind: "BLOCK", partitions: snapshots, findingCount: findings };
       }
       await this.publishInvalidHealth(
@@ -1006,7 +1008,8 @@ export class GlobalCompletenessReconciler {
       tags: [...completedTags].sort((left, right) => left.tag.localeCompare(right.tag)),
       frontierSuid: frontier,
     };
-    await this.writeExtendedHealth(serviceId, state, lease, {
+    // SDT-G175: atomic finish health + ledger consume; tag state best-effort after.
+    await this.publishNonInvalidatingFinishAndConsumeLedger(serviceId, state, lease, {
       status: "HEALTHY",
       cursorJson: JSON.stringify(cursor),
       lastFullScanAt: auditStartedAt,
@@ -1017,12 +1020,10 @@ export class GlobalCompletenessReconciler {
       expectedTagDomain: domain,
       expectedTagDomainValid: true,
       blockClass: null,
-      invalidating: false,
       nowMs,
       completionAuditStartedAt: auditStartedAt,
     });
-    await this.deleteLedger(serviceId);
-    for (const tag of completedTags) await this.writeTagState(serviceId, tag, nowMs, null);
+    await this.writeTagStatesBestEffort(serviceId, completedTags, nowMs, null);
     return { kind: "FULL", partitions: snapshots, scannedObligations: scanned };
   }
 
@@ -1317,6 +1318,130 @@ export class GlobalCompletenessReconciler {
     }
   }
 
+  /**
+   * SDT-G175: non-invalidating finish publish + ledger DELETE in one D1 batch.
+   * DELETE is guarded on the landed health row (not post-write OWNS_LEASE —
+   * migration 0023 bumps health_generation on non-STALE health writes).
+   */
+  private async publishNonInvalidatingFinishAndConsumeLedger(
+    serviceId: string,
+    state: ExtendedHealthState,
+    lease: CompletenessLease,
+    input: Readonly<{
+      status: GlobalCompletenessHealth;
+      cursorJson: string | null;
+      lastFullScanAt: number | null;
+      lastProofRefreshAt: number | null;
+      error: string | null;
+      resumeEligible: boolean;
+      checkpointProvenance: "v2-full" | "v2-incremental" | null;
+      expectedTagDomain: readonly string[];
+      expectedTagDomainValid: boolean;
+      blockClass: ExtendedHealthState["blockClass"];
+      nowMs: number;
+      completionAuditStartedAt?: number;
+    }>,
+  ): Promise<void> {
+    const nextEpoch = state.invalidationEpoch;
+    const completionStart = input.completionAuditStartedAt ?? null;
+    try {
+      const health = this.database.prepare(
+        `INSERT INTO serialized_dcb_completeness_scanner_health
+           (service_id, scanner_version, status, cursor_json, last_full_scan_at, last_error, updated_at,
+            resume_eligible, checkpoint_provenance, last_proof_refresh_at, expected_tag_domain,
+            expected_tag_domain_valid, block_class, invalidation_epoch)
+         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+          WHERE EXISTS (SELECT 1 FROM serialized_dcb_completeness_tick_lease WHERE ${OWNS_LEASE})
+            AND COALESCE((SELECT invalidation_epoch FROM serialized_dcb_completeness_scanner_health WHERE service_id = ?), 0) = ?
+            AND (
+              ? IS NULL
+              OR (
+                ? - ? <= ?
+                AND ? >= COALESCE(
+                  (SELECT last_full_scan_at FROM serialized_dcb_completeness_scanner_health WHERE service_id = ?),
+                  ?
+                )
+              )
+            )
+         ON CONFLICT (service_id) DO UPDATE SET
+           scanner_version = excluded.scanner_version,
+           status = excluded.status,
+           cursor_json = excluded.cursor_json,
+           last_full_scan_at = CASE
+             WHEN excluded.last_full_scan_at IS NULL THEN serialized_dcb_completeness_scanner_health.last_full_scan_at
+             ELSE excluded.last_full_scan_at
+           END,
+           last_error = excluded.last_error,
+           updated_at = excluded.updated_at,
+           resume_eligible = excluded.resume_eligible,
+           checkpoint_provenance = excluded.checkpoint_provenance,
+           last_proof_refresh_at = excluded.last_proof_refresh_at,
+           expected_tag_domain = excluded.expected_tag_domain,
+           expected_tag_domain_valid = excluded.expected_tag_domain_valid,
+           block_class = excluded.block_class,
+           invalidation_epoch = excluded.invalidation_epoch
+         RETURNING service_id`,
+      ).bind(
+        serviceId,
+        this.scannerVersion,
+        input.status,
+        input.cursorJson,
+        input.lastFullScanAt,
+        input.error,
+        input.nowMs,
+        input.resumeEligible ? 1 : 0,
+        input.checkpointProvenance,
+        input.lastProofRefreshAt,
+        JSON.stringify(input.expectedTagDomain),
+        input.expectedTagDomainValid ? 1 : 0,
+        input.blockClass,
+        nextEpoch,
+        serviceId,
+        lease.token,
+        lease.healthGeneration,
+        serviceId,
+        state.invalidationEpoch,
+        completionStart,
+        input.nowMs,
+        completionStart,
+        HARD_AUDIT_AGE_MS,
+        completionStart,
+        serviceId,
+        completionStart,
+      );
+      // Guard DELETE on the row just written: updated_at + status + epoch + null-safe block_class.
+      const consume = this.database.prepare(
+        `DELETE FROM serialized_dcb_completeness_full_audit_ledger
+          WHERE service_id = ?
+            AND EXISTS (
+              SELECT 1 FROM serialized_dcb_completeness_scanner_health
+               WHERE service_id = ?
+                 AND updated_at = ?
+                 AND status = ?
+                 AND invalidation_epoch = ?
+                 AND (
+                   (? IS NULL AND block_class IS NULL)
+                   OR block_class = ?
+                 )
+            )`,
+      ).bind(
+        serviceId,
+        serviceId,
+        input.nowMs,
+        input.status,
+        nextEpoch,
+        input.blockClass,
+        input.blockClass,
+      );
+      const batch = await this.database.batch([health, consume]);
+      const returned = batch[0]?.results ?? [];
+      if (returned.length === 0) throw new CompletenessTickSkipped("fence_rejected");
+    } catch (error) {
+      if (error instanceof CompletenessTickSkipped) throw error;
+      throw new CompletenessTickSkipped("publication_failed");
+    }
+  }
+
   private async walkPartition(
     serviceId: string,
     snapshot: SourcePartitionSnapshot,
@@ -1465,6 +1590,22 @@ export class GlobalCompletenessReconciler {
          last_contact_at = MAX(serialized_dcb_completeness_tag_state.last_contact_at, excluded.last_contact_at),
          block_class = excluded.block_class`,
     ).bind(serviceId, tag.tag, tag.boundSequence, tag.boundEventId, tag.boundDigest, nowMs, blockClass).run();
+  }
+
+  /** SDT-G175: after successful finish publish, tag-state writes must not invalidate health. */
+  private async writeTagStatesBestEffort(
+    serviceId: string,
+    tags: readonly CompletenessCursorTag[],
+    nowMs: number,
+    blockClass: "suffix" | null,
+  ): Promise<void> {
+    for (const tag of tags) {
+      try {
+        await this.writeTagState(serviceId, tag, nowMs, blockClass);
+      } catch {
+        // Best-effort only; never escalate to handleExtendedScanError.
+      }
+    }
   }
 
   private async advancedFrontier(
