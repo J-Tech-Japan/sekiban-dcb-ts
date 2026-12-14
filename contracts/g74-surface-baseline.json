@@ -36672,7 +36672,7 @@
             {
               "file": "dist/completeness/GlobalCompletenessReconciler.d.ts",
               "kind": "class",
-              "text": "export declare class GlobalCompletenessReconciler { private readonly database; private readonly tags; private readonly scannerVersion; private readonly options; constructor(database: D1Database, tags: DurableObjectNamespace, scannerVersion?: string, options?: GlobalCompletenessReconcilerOptions); reconcile(serviceId: string, nowMs: number): Promise<GlobalCompletenessScanResult>; runTick(serviceId: string): Promise<GlobalCompletenessTickResult>; private runLeasedScan; private hasIncrementalSchema; private releaseLease; private acquireLease; private refreshLease; private renewLease; private readStateAfterLease; private invalidateScannerVersion; private scanIncrementalOrFull; private retainedTag; private resumeAllowed; private incrementalContacts; private scanIncremental; private scanPhysicalFull; private performPhysicalFull; private startFullAudit; private restartExpiredLedger; private continueFullAudit; private finishFullAudit; private publishIncomplete; private readLedger; private writeLedger; private deleteLedger; private positiveOption; private assertFullStartAllowed; private handleExtendedScanError; private publishInvalidHealth; private writeExtendedHealth; private walkPartition; private readSourcePage; private writeTagState; private advancedFrontier; private partitionFrontier; private settledFrontierAtSnapshot; private scanLegacyFull; private writeLegacyHealth; readHealth(serviceId: string, nowMs: number, staleAfterMs?: number): Promise<GlobalCompletenessHealthRecord>; private conditionallyMarkStale; coverage(serviceId: string, nowMs: number): Promise<GlobalCompletenessCoverage>; coverageForObligation(serviceId: string, tag: string, obligationSequence: number, nowMs: number): Promise<GlobalCompletenessCoverage>; private coverageDuringIncompleteAudit; recordDetectorFailure(serviceId: string, error: unknown, nowMs: number): Promise<void>; globalReceiptMatches(serviceId: string, tag: string, obligation: SourceObligationFact): Promise<boolean>; private snapshotPartitions; private assertSnapshotUniverseUnchanged; private assertStartPartitionsRetained; private assertNondecreasingBounds; private assertPage; private latestFindingPartitionTag; private appendObligationFinding; private appendFinding; }",
+              "text": "export declare class GlobalCompletenessReconciler { private readonly database; private readonly tags; private readonly scannerVersion; private readonly options; constructor(database: D1Database, tags: DurableObjectNamespace, scannerVersion?: string, options?: GlobalCompletenessReconcilerOptions); reconcile(serviceId: string, nowMs: number): Promise<GlobalCompletenessScanResult>; runTick(serviceId: string): Promise<GlobalCompletenessTickResult>; private runLeasedScan; private hasIncrementalSchema; private releaseLease; private acquireLease; private refreshLease; private renewLease; private readStateAfterLease; private invalidateScannerVersion; private scanIncrementalOrFull; private retainedTag; private resumeAllowed; private incrementalContacts; private scanIncremental; private scanPhysicalFull; private performPhysicalFull; private startFullAudit; private restartExpiredLedger; private continueFullAudit; private finishFullAudit; private publishIncomplete; private readLedger; private writeLedger; private deleteLedger; private positiveOption; private assertFullStartAllowed; private handleExtendedScanError; private publishInvalidHealth; private writeExtendedHealth; private publishNonInvalidatingFinishAndConsumeLedger; private walkPartition; private readSourcePage; private writeTagState; private writeTagStatesBestEffort; private advancedFrontier; private partitionFrontier; private settledFrontierAtSnapshot; private scanLegacyFull; private writeLegacyHealth; readHealth(serviceId: string, nowMs: number, staleAfterMs?: number): Promise<GlobalCompletenessHealthRecord>; private conditionallyMarkStale; coverage(serviceId: string, nowMs: number): Promise<GlobalCompletenessCoverage>; coverageForObligation(serviceId: string, tag: string, obligationSequence: number, nowMs: number): Promise<GlobalCompletenessCoverage>; private coverageDuringIncompleteAudit; recordDetectorFailure(serviceId: string, error: unknown, nowMs: number): Promise<void>; globalReceiptMatches(serviceId: string, tag: string, obligation: SourceObligationFact): Promise<boolean>; private snapshotPartitions; private assertSnapshotUniverseUnchanged; private assertStartPartitionsRetained; private assertNondecreasingBounds; private assertPage; private latestFindingPartitionTag; private appendObligationFinding; private appendFinding; }",
               "typeParameters": []
             }
           ],
@@ -36918,6 +36918,12 @@
               "type": "any"
             },
             {
+              "name": "publishNonInvalidatingFinishAndConsumeLedger",
+              "optional": false,
+              "readonly": false,
+              "type": "any"
+            },
+            {
               "name": "walkPartition",
               "optional": false,
               "readonly": false,
@@ -36931,6 +36937,12 @@
             },
             {
               "name": "writeTagState",
+              "optional": false,
+              "readonly": false,
+              "type": "any"
+            },
+            {
+              "name": "writeTagStatesBestEffort",
               "optional": false,
               "readonly": false,
               "type": "any"
@@ -63754,7 +63766,7 @@
             {
               "file": "dist/completeness/GlobalCompletenessReconciler.d.ts",
               "kind": "class",
-              "text": "export declare class GlobalCompletenessReconciler { private readonly database; private readonly tags; private readonly scannerVersion; private readonly options; constructor(database: D1Database, tags: DurableObjectNamespace, scannerVersion?: string, options?: GlobalCompletenessReconcilerOptions); reconcile(serviceId: string, nowMs: number): Promise<GlobalCompletenessScanResult>; runTick(serviceId: string): Promise<GlobalCompletenessTickResult>; private runLeasedScan; private hasIncrementalSchema; private releaseLease; private acquireLease; private refreshLease; private renewLease; private readStateAfterLease; private invalidateScannerVersion; private scanIncrementalOrFull; private retainedTag; private resumeAllowed; private incrementalContacts; private scanIncremental; private scanPhysicalFull; private performPhysicalFull; private startFullAudit; private restartExpiredLedger; private continueFullAudit; private finishFullAudit; private publishIncomplete; private readLedger; private writeLedger; private deleteLedger; private positiveOption; private assertFullStartAllowed; private handleExtendedScanError; private publishInvalidHealth; private writeExtendedHealth; private walkPartition; private readSourcePage; private writeTagState; private advancedFrontier; private partitionFrontier; private settledFrontierAtSnapshot; private scanLegacyFull; private writeLegacyHealth; readHealth(serviceId: string, nowMs: number, staleAfterMs?: number): Promise<GlobalCompletenessHealthRecord>; private conditionallyMarkStale; coverage(serviceId: string, nowMs: number): Promise<GlobalCompletenessCoverage>; coverageForObligation(serviceId: string, tag: string, obligationSequence: number, nowMs: number): Promise<GlobalCompletenessCoverage>; private coverageDuringIncompleteAudit; recordDetectorFailure(serviceId: string, error: unknown, nowMs: number): Promise<void>; globalReceiptMatches(serviceId: string, tag: string, obligation: SourceObligationFact): Promise<boolean>; private snapshotPartitions; private assertSnapshotUniverseUnchanged; private assertStartPartitionsRetained; private assertNondecreasingBounds; private assertPage; private latestFindingPartitionTag; private appendObligationFinding; private appendFinding; }",
+              "text": "export declare class GlobalCompletenessReconciler { private readonly database; private readonly tags; private readonly scannerVersion; private readonly options; constructor(database: D1Database, tags: DurableObjectNamespace, scannerVersion?: string, options?: GlobalCompletenessReconcilerOptions); reconcile(serviceId: string, nowMs: number): Promise<GlobalCompletenessScanResult>; runTick(serviceId: string): Promise<GlobalCompletenessTickResult>; private runLeasedScan; private hasIncrementalSchema; private releaseLease; private acquireLease; private refreshLease; private renewLease; private readStateAfterLease; private invalidateScannerVersion; private scanIncrementalOrFull; private retainedTag; private resumeAllowed; private incrementalContacts; private scanIncremental; private scanPhysicalFull; private performPhysicalFull; private startFullAudit; private restartExpiredLedger; private continueFullAudit; private finishFullAudit; private publishIncomplete; private readLedger; private writeLedger; private deleteLedger; private positiveOption; private assertFullStartAllowed; private handleExtendedScanError; private publishInvalidHealth; private writeExtendedHealth; private publishNonInvalidatingFinishAndConsumeLedger; private walkPartition; private readSourcePage; private writeTagState; private writeTagStatesBestEffort; private advancedFrontier; private partitionFrontier; private settledFrontierAtSnapshot; private scanLegacyFull; private writeLegacyHealth; readHealth(serviceId: string, nowMs: number, staleAfterMs?: number): Promise<GlobalCompletenessHealthRecord>; private conditionallyMarkStale; coverage(serviceId: string, nowMs: number): Promise<GlobalCompletenessCoverage>; coverageForObligation(serviceId: string, tag: string, obligationSequence: number, nowMs: number): Promise<GlobalCompletenessCoverage>; private coverageDuringIncompleteAudit; recordDetectorFailure(serviceId: string, error: unknown, nowMs: number): Promise<void>; globalReceiptMatches(serviceId: string, tag: string, obligation: SourceObligationFact): Promise<boolean>; private snapshotPartitions; private assertSnapshotUniverseUnchanged; private assertStartPartitionsRetained; private assertNondecreasingBounds; private assertPage; private latestFindingPartitionTag; private appendObligationFinding; private appendFinding; }",
               "typeParameters": []
             }
           ],
@@ -64000,6 +64012,12 @@
               "type": "any"
             },
             {
+              "name": "publishNonInvalidatingFinishAndConsumeLedger",
+              "optional": false,
+              "readonly": false,
+              "type": "any"
+            },
+            {
               "name": "walkPartition",
               "optional": false,
               "readonly": false,
@@ -64013,6 +64031,12 @@
             },
             {
               "name": "writeTagState",
+              "optional": false,
+              "readonly": false,
+              "type": "any"
+            },
+            {
+              "name": "writeTagStatesBestEffort",
               "optional": false,
               "readonly": false,
               "type": "any"
@@ -89928,5 +89952,5 @@
       "materializedViewId"
     ]
   },
-  "publicSurfaceHash": "31bc31096ebed1d8f0bb8ca3d14f7b56ac1fa9176d02cda6cc2fca4f60c1b518"
+  "publicSurfaceHash": "cce12cf4d2e18a828ab288651bd0dd96b86c50d4fd363ce2ebc23d41c76c3d83"
 }
