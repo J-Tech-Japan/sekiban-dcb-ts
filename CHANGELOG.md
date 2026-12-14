@@ -2,7 +2,28 @@
 
 ## Unreleased
 
-### @sekiban/dcb-runtime
+## @sekiban/dcb-domain 0.3.3 (matched release)
+
+Matched `@sekiban/dcb-{core,domain,client,runtime}@0.3.3` with helper/creator
+`0.2.3`. Folded post-prepare landings G170–G175 into this publish.
+
+### @sekiban/dcb-core 0.3.3
+
+- Matched-set republish with no intended public API change.
+
+### @sekiban/dcb-domain 0.3.3
+
+- Matched-set republish with no intended public API change. Pins
+  `@sekiban/dcb-core` to the exact matched `0.3.3` release.
+
+### @sekiban/dcb-client 0.3.3
+
+- Matched-set republish with no intended public API change. Pins
+  `@sekiban/dcb-core` and `@sekiban/dcb-domain` to the exact matched `0.3.3`
+  release.
+- Classify `repair_fence_held` as `rejected` (no automatic retry).
+
+### @sekiban/dcb-runtime 0.3.3
 
 - Full-audit suffix/HEALTHY finish publishes health and deletes the full-audit
   ledger in one D1 batch (DELETE guarded on the landed health row). After that
@@ -29,33 +50,6 @@
   failed that way does not install another `partial_write` fence or return
   `partial_write`. True multi-tag partials still fence per attempt. Clearing a
   fence remains an operator/repair action (#351).
-
-### @sekiban/dcb-client
-
-- Classify `repair_fence_held` as `rejected` (no automatic retry).
-
-## @sekiban/dcb-domain 0.3.3 (matched release)
-
-These package versions are release candidates until the separate maintainer
-publish. They are not yet claimed available from npm by this prepare change.
-
-### @sekiban/dcb-core 0.3.3
-
-- Matched-set republish with no intended public API change.
-
-### @sekiban/dcb-domain 0.3.3
-
-- Matched-set republish with no intended public API change. Pins
-  `@sekiban/dcb-core` to the exact matched `0.3.3` release.
-
-### @sekiban/dcb-client 0.3.3
-
-- Matched-set republish with no intended public API change. Pins
-  `@sekiban/dcb-core` and `@sekiban/dcb-domain` to the exact matched `0.3.3`
-  release.
-
-### @sekiban/dcb-runtime 0.3.3
-
 - A finished full audit publishes `BLOCK` with `block_class=suffix` and keeps
   the completeness cursor only when both gates hold. Either the ledger
   scanner version equals the marked below-bound version, or the scan is the
@@ -99,7 +93,7 @@ publish. They are not yet claimed available from npm by this prepare change.
 
 ### Migration from matched 0.3.2 and helper/creator 0.2.2
 
-- **No new migrations.** Completeness/outbox behavior from G166–G168 ships in
+- **No new migrations.** Completeness/outbox behavior from G166–G175 ships in
   this matched set without additional pipeline-D1 schema steps beyond `0023`
   and `0024` already required by `0.3.2`.
 - **Helper / creator:** bump compositions to helper `0.2.3`.
