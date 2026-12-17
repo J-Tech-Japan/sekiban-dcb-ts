@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### @sekiban/dcb-runtime
+
+- `handleDownstreamQueue` short-circuits the rest of a batch after a Worker
+  per-invocation API-request budget error (returned `failures` or empty-catch
+  throw), calling per-message `retry()` without further delivery attempts.
+  Empty-catch logs `errorClass` + `correlationId` and omits error text (#380 /
+  SDT-G176).
+
 ## @sekiban/dcb-domain 0.3.3 (matched release)
 
 Matched `@sekiban/dcb-{core,domain,client,runtime}@0.3.3` with helper/creator
