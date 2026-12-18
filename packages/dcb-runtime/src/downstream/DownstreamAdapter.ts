@@ -1,6 +1,7 @@
 import { BindingExclusionLedgerClient } from "./ExclusionLookup";
 import { InconsistencyDetector } from "./InconsistencyDetector";
 import {
+  deliveryCorrelationId,
   processDeliveryCore,
   type DeliveryCoreOptions,
   type DeliveryCoreResult,
@@ -280,6 +281,58 @@ export async function processDownstreamDelivery(
   }
 }
 
+
+/** Exact Cloudflare Worker per-invocation API-request budget sentence (SDT-G176 / #380). */
+const WORKER_API_REQUEST_BUDGET_SUBSTRING = "Too many API requests by single Worker invocation";
+
+type QueuePlatformErrorClass = "budget" | "timeout" | "other";
+
+function flattenErrorTexts(error: unknown): string[] {
+  const out: string[] = [];
+  const seen = new Set<unknown>();
+  let current: unknown = error;
+  while (current !== undefined && current !== null && !seen.has(current)) {
+    seen.add(current);
+    if (typeof current === "string") {
+      out.push(current);
+      break;
+    }
+    if (current instanceof Error) {
+      out.push(current.message);
+      current = current.cause;
+      continue;
+    }
+    if (typeof current === "object" && "message" in current && typeof (current as { message: unknown }).message === "string") {
+      out.push((current as { message: string }).message);
+      current = "cause" in current ? (current as { cause?: unknown }).cause : undefined;
+      continue;
+    }
+    out.push(String(current));
+    break;
+  }
+  return out;
+}
+
+function classifyQueuePlatformError(error: unknown): QueuePlatformErrorClass {
+  for (const text of flattenErrorTexts(error)) {
+    if (text.includes(WORKER_API_REQUEST_BUDGET_SUBSTRING)) return "budget";
+  }
+  return "other";
+}
+
+function failuresIncludeBudget(failures: ReadonlyArray<{ readonly error: string }>): boolean {
+  return failures.some((failure) => failure.error.includes(WORKER_API_REQUEST_BUDGET_SUBSTRING));
+}
+
+function retryRemainingQueueMessages(
+  messages: ReadonlyArray<Message<DownstreamOutboxMessage>>,
+  fromIndex: number,
+): void {
+  for (let index = fromIndex; index < messages.length; index += 1) {
+    messages[index]!.retry();
+  }
+}
+
 /**
  * Queue policy is deliberately limited to the wrapper: the shared core
  * returns a disposition, and this is the only place that calls ack/retry.
@@ -303,7 +356,8 @@ export async function handleDownstreamQueue(
   }
   if (valid.length === 0) return;
   await withStore(env, options, async (store, clock) => {
-    for (const queued of valid) {
+    for (let index = 0; index < valid.length; index += 1) {
+      const queued = valid[index]!;
       try {
         options.durableHopObserver?.observe({
           stage: "consumer-invocation-started",
@@ -325,6 +379,7 @@ export async function handleDownstreamQueue(
             waitUntil: options.g69AdmissionAttemptWaitUntil,
           },
         });
+        const budgetHit = failuresIncludeBudget(outcome.failures);
         console.log("downstream_queue_delivery", {
           correlationId: outcome.correlationId,
           coreDurationMs: outcome.coreDurationMs,
@@ -335,6 +390,14 @@ export async function handleDownstreamQueue(
         if (outcome.queueDisposition === "ack") queued.ack();
         else if (outcome.queueDisposition === "retry-once") queued.retry();
         else queued.retry();
+        // Budget short-circuit (SDT-G176 / #380): do not spend the rest of this
+        // invocation's API-request budget on further deliveries. Skip the
+        // stored-delivery kick for budget outcomes only; completeness BLOCK and
+        // other stored paths still notify.
+        if (budgetHit) {
+          retryRemainingQueueMessages(valid, index + 1);
+          return;
+        }
         // A committed event still needs an event-driven safe-lane kick when
         // G44 deliberately holds the ordinary views. A stored recordDelivery
         // result includes idempotent Queue replays; each successful batch is
@@ -356,9 +419,18 @@ export async function handleDownstreamQueue(
             });
           }
         }
-      } catch {
-        console.warn("downstream_queue_delivery", { disposition: "retry-to-dlq" });
+      } catch (error) {
+        const errorClass = classifyQueuePlatformError(error);
+        console.warn("downstream_queue_delivery", {
+          disposition: "retry-to-dlq",
+          errorClass,
+          correlationId: deliveryCorrelationId(queued.body, "queue"),
+        });
         queued.retry();
+        if (errorClass === "budget") {
+          retryRemainingQueueMessages(valid, index + 1);
+          return;
+        }
       }
     }
   });
