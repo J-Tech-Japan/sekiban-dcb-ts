@@ -285,7 +285,7 @@ export async function processDownstreamDelivery(
 /** Exact Cloudflare Worker per-invocation API-request budget sentence (SDT-G176 / #380). */
 const WORKER_API_REQUEST_BUDGET_SUBSTRING = "Too many API requests by single Worker invocation";
 
-export type QueuePlatformErrorClass = "budget" | "timeout" | "other";
+type QueuePlatformErrorClass = "budget" | "timeout" | "other";
 
 function flattenErrorTexts(error: unknown): string[] {
   const out: string[] = [];
@@ -313,7 +313,7 @@ function flattenErrorTexts(error: unknown): string[] {
   return out;
 }
 
-export function classifyQueuePlatformError(error: unknown): QueuePlatformErrorClass {
+function classifyQueuePlatformError(error: unknown): QueuePlatformErrorClass {
   for (const text of flattenErrorTexts(error)) {
     if (text.includes(WORKER_API_REQUEST_BUDGET_SUBSTRING)) return "budget";
   }
