@@ -325,123 +325,80 @@ export function catchUpDurableTagState(projector: TagStateProjector, events: rea
  * the durable checkpoint, while the registered reducer changes state only for
  * events whose complete durable tag membership includes the target tag.
  */
-export class ProjectionRuntime {
-  constructor(
-    store: ProjectionStore,
-    private readonly registry: ProjectorRegistry = DEPLOYED_PROJECTOR_REGISTRY,
-  ) {
-    this.store = store;
+async function catchUpOn(
+  store: ProjectionStore,
+  registry: ProjectorRegistry,
+  serviceId: string,
+  identity: TagStateIdentity,
+  nowMs: number,
+  hooks: CatchUpHooks = {},
+  options: ProjectionCatchUpOptions = {},
+): Promise<CatchUpResult> {
+  const projector = registry.resolve(identity.tagProjector);
+  if (projector === undefined) {
+    throw new Error(`Projector ${identity.tagProjector} is not registered`);
   }
-
-  private store: ProjectionStore;
-
-  async catchUp(
-    serviceId: string,
-    identity: TagStateIdentity,
-    nowMs: number,
-    hooks: CatchUpHooks = {},
-    options: ProjectionCatchUpOptions = {},
-  ): Promise<CatchUpResult> {
-    const projector = this.registry.resolve(identity.tagProjector);
-    if (projector === undefined) {
-      throw new Error(`Projector ${identity.tagProjector} is not registered`);
-    }
-    const safeViewAdvance = options.requireClosedPrefixCertificate === true;
-    const certifiedClosedPrefixSuid = safeViewAdvance
-      ? validatedClosedPrefixSuid(options, serviceId)
-      : undefined;
-    const coverageMaximumSuid = safeViewAdvance
-      ? validatedSafeViewCoverageMaximumSuid(options.safeViewCoverage, serviceId)
-      : undefined;
-    const dynamicLagBoundMs = await this.store.currentLagBound(serviceId, nowMs);
-    const windowMs = safeWindowMs(dynamicLagBoundMs);
-    if (safeWindowCeilingExceeded(dynamicLagBoundMs)) {
-      const projectionId = projectionIdFor(identity);
-      return {
-        projectorId: identity.tagProjector,
-        tag: identity.tag,
-        checkpoint: await this.store.readProjectionCheckpoint(serviceId, projectionId),
-        dynamicLagBoundMs,
-        safeWindowMs: windowMs,
-        indeterminate: true,
-        advancedSourceEvents: 0,
-        appliedEvents: 0,
-      };
-    }
+  const safeViewAdvance = options.requireClosedPrefixCertificate === true;
+  const certifiedClosedPrefixSuid = safeViewAdvance
+    ? validatedClosedPrefixSuid(options, serviceId)
+    : undefined;
+  const coverageMaximumSuid = safeViewAdvance
+    ? validatedSafeViewCoverageMaximumSuid(options.safeViewCoverage, serviceId)
+    : undefined;
+  const dynamicLagBoundMs = await store.currentLagBound(serviceId, nowMs);
+  const windowMs = safeWindowMs(dynamicLagBoundMs);
+  if (safeWindowCeilingExceeded(dynamicLagBoundMs)) {
     const projectionId = projectionIdFor(identity);
+    return {
+      projectorId: identity.tagProjector,
+      tag: identity.tag,
+      checkpoint: await store.readProjectionCheckpoint(serviceId, projectionId),
+      dynamicLagBoundMs,
+      safeWindowMs: windowMs,
+      indeterminate: true,
+      advancedSourceEvents: 0,
+      appliedEvents: 0,
+    };
+  }
+  const projectionId = projectionIdFor(identity);
 
-    for (let retry = 0; retry < MAX_CHECKPOINT_CAS_RETRIES; retry += 1) {
-      let checkpoint = await this.store.readProjectionCheckpoint(serviceId, projectionId);
-      let state = stateFromCheckpoint(projector, checkpoint);
-      const sourceEvents = await this.store.readAllEvents(serviceId, checkpoint?.lastSuid ?? "");
-      let advancedSourceEvents = 0;
-      let appliedEvents = 0;
-      let casConflict = false;
-      let previousSuid = checkpoint?.lastSuid;
+  for (let retry = 0; retry < MAX_CHECKPOINT_CAS_RETRIES; retry += 1) {
+    let checkpoint = await store.readProjectionCheckpoint(serviceId, projectionId);
+    let state = stateFromCheckpoint(projector, checkpoint);
+    const sourceEvents = await store.readAllEvents(serviceId, checkpoint?.lastSuid ?? "");
+    let advancedSourceEvents = 0;
+    let appliedEvents = 0;
+    let casConflict = false;
+    let previousSuid = checkpoint?.lastSuid;
 
-      for (const event of sourceEvents) {
-        if (previousSuid !== undefined && compareSuid(previousSuid, event.suid) >= 0) {
-          await this.store.appendDeliveryIncident(orderViolationIncident(serviceId, event, previousSuid));
-          throw new Error("Projection source was not strictly SUID ordered");
-        }
-        if (certifiedClosedPrefixSuid === null || (
-          certifiedClosedPrefixSuid !== undefined && compareSuid(event.suid, certifiedClosedPrefixSuid) > 0
-        )) {
-          break;
-        }
-        // A G44 BLOCK/UNSETTLED tick may still poll live projections, but it
-        // must remain fenced by the last settled source frontier. `null`
-        // deliberately permits no source advancement; it is not an empty
-        // unbounded frontier.
-        if (options.maximumSuid === null || (
-          options.maximumSuid !== undefined && compareSuid(event.suid, options.maximumSuid) > 0
-        )) {
-          break;
-        }
-        if (safeViewAdvance && (coverageMaximumSuid === null || (
-          coverageMaximumSuid !== undefined && compareSuid(event.suid, coverageMaximumSuid) > 0
-        ))) {
-          break;
-        }
-        // Stop at the first unsafe source event. Because the source is SUID
-        // ordered, advancing past it could skip a delayed lower SUID.
-        assertSortableUniqueId(event.suid);
-        if (!isSortableUniqueIdSafeAt(event.suid, nowMs, dynamicLagBoundMs)) {
-          return {
-            projectorId: identity.tagProjector,
-            tag: identity.tag,
-            checkpoint,
-            dynamicLagBoundMs,
-            safeWindowMs: windowMs,
-            indeterminate: false,
-            advancedSourceEvents,
-            appliedEvents,
-          };
-        }
-
-        const appliesToTag = event.eventTags.includes(identity.tag);
-        const nextState = appliesToTag ? projector.apply(state, projectionEventFromStored(event)) : state;
-        const nextCheckpoint = checkpointFor(serviceId, projectionId, event, nextState, projector, nowMs);
-        await hooks.beforeCheckpoint?.(event, nextCheckpoint);
-        const advanced = await this.store.advanceProjectionCheckpoint({
-          ...nextCheckpoint,
-          expectedLastSuid: checkpoint?.lastSuid ?? null,
-        });
-        if (!advanced) {
-          casConflict = true;
-          break;
-        }
-        checkpoint = nextCheckpoint;
-        state = nextState;
-        previousSuid = event.suid;
-        advancedSourceEvents += 1;
-        if (appliesToTag) {
-          appliedEvents += 1;
-        }
-        await hooks.afterCheckpoint?.(event, nextCheckpoint);
+    for (const event of sourceEvents) {
+      if (previousSuid !== undefined && compareSuid(previousSuid, event.suid) >= 0) {
+        await store.appendDeliveryIncident(orderViolationIncident(serviceId, event, previousSuid));
+        throw new Error("Projection source was not strictly SUID ordered");
       }
-
-      if (!casConflict) {
+      if (certifiedClosedPrefixSuid === null || (
+        certifiedClosedPrefixSuid !== undefined && compareSuid(event.suid, certifiedClosedPrefixSuid) > 0
+      )) {
+        break;
+      }
+      // A G44 BLOCK/UNSETTLED tick may still poll live projections, but it
+      // must remain fenced by the last settled source frontier. `null`
+      // deliberately permits no source advancement; it is not an empty
+      // unbounded frontier.
+      if (options.maximumSuid === null || (
+        options.maximumSuid !== undefined && compareSuid(event.suid, options.maximumSuid) > 0
+      )) {
+        break;
+      }
+      if (safeViewAdvance && (coverageMaximumSuid === null || (
+        coverageMaximumSuid !== undefined && compareSuid(event.suid, coverageMaximumSuid) > 0
+      ))) {
+        break;
+      }
+      // Stop at the first unsafe source event. Because the source is SUID
+      // ordered, advancing past it could skip a delayed lower SUID.
+      assertSortableUniqueId(event.suid);
+      if (!isSortableUniqueIdSafeAt(event.suid, nowMs, dynamicLagBoundMs)) {
         return {
           projectorId: identity.tagProjector,
           tag: identity.tag,
@@ -453,8 +410,64 @@ export class ProjectionRuntime {
           appliedEvents,
         };
       }
+
+      const appliesToTag = event.eventTags.includes(identity.tag);
+      const nextState = appliesToTag ? projector.apply(state, projectionEventFromStored(event)) : state;
+      const nextCheckpoint = checkpointFor(serviceId, projectionId, event, nextState, projector, nowMs);
+      await hooks.beforeCheckpoint?.(event, nextCheckpoint);
+      const advanced = await store.advanceProjectionCheckpoint({
+        ...nextCheckpoint,
+        expectedLastSuid: checkpoint?.lastSuid ?? null,
+      });
+      if (!advanced) {
+        casConflict = true;
+        break;
+      }
+      checkpoint = nextCheckpoint;
+      state = nextState;
+      previousSuid = event.suid;
+      advancedSourceEvents += 1;
+      if (appliesToTag) {
+        appliedEvents += 1;
+      }
+      await hooks.afterCheckpoint?.(event, nextCheckpoint);
     }
-    throw new Error("Projection checkpoint did not converge after concurrent updates");
+
+    if (!casConflict) {
+      return {
+        projectorId: identity.tagProjector,
+        tag: identity.tag,
+        checkpoint,
+        dynamicLagBoundMs,
+        safeWindowMs: windowMs,
+        indeterminate: false,
+        advancedSourceEvents,
+        appliedEvents,
+      };
+    }
+  }
+  throw new Error("Projection checkpoint did not converge after concurrent updates");
+}
+
+
+export class ProjectionRuntime {
+  constructor(
+    store: ProjectionStore,
+    private readonly registry: ProjectorRegistry = DEPLOYED_PROJECTOR_REGISTRY,
+  ) {
+    this.store = store;
+  }
+
+  private readonly store: ProjectionStore;
+
+  async catchUp(
+    serviceId: string,
+    identity: TagStateIdentity,
+    nowMs: number,
+    hooks: CatchUpHooks = {},
+    options: ProjectionCatchUpOptions = {},
+  ): Promise<CatchUpResult> {
+    return catchUpOn(this.store, this.registry, serviceId, identity, nowMs, hooks, options);
   }
 
   async pollRegistered(
@@ -469,27 +482,23 @@ export class ProjectionRuntime {
     safeViewCoverage?: SafeViewCoverageContext,
     jobBudget?: number,
   ): Promise<CatchUpResult[]> {
-    const uncached = this.store;
-    this.store = withSharedSuffixReads(uncached);
-    try {
-      return await this.pollRegisteredWithStore(
-        serviceId,
-        nowMs,
-        maximumSuid,
-        closedPrefixSuid,
-        closedPrefixCertificate,
-        requireClosedPrefixCertificate,
-        expectedServiceId,
-        expectedAllocatorLineageId,
-        safeViewCoverage,
-        jobBudget,
-      );
-    } finally {
-      this.store = uncached;
-    }
+    return await this.pollRegisteredWithStore(
+      withSharedSuffixReads(this.store),
+      serviceId,
+      nowMs,
+      maximumSuid,
+      closedPrefixSuid,
+      closedPrefixCertificate,
+      requireClosedPrefixCertificate,
+      expectedServiceId,
+      expectedAllocatorLineageId,
+      safeViewCoverage,
+      jobBudget,
+    );
   }
 
   private async pollRegisteredWithStore(
+    store: ProjectionStore,
     serviceId: string,
     nowMs: number,
     maximumSuid?: string | null,
@@ -511,7 +520,7 @@ export class ProjectionRuntime {
       }, serviceId);
       validatedSafeViewCoverageMaximumSuid(safeViewCoverage, serviceId);
     }
-    const tags = await this.store.listProjectionTags(serviceId);
+    const tags = await store.listProjectionTags(serviceId);
     const jobs: Array<{ readonly tag: string; readonly projector: string }> = [];
     for (const tag of tags) {
       for (const projector of this.registry.registered()) {
@@ -520,7 +529,7 @@ export class ProjectionRuntime {
     }
     const selected = jobBudget === undefined
       ? jobs
-      : await this.selectScheduledJobs(serviceId, jobs, maximumSuid, jobBudget);
+      : await this.selectScheduledJobs(store, serviceId, jobs, maximumSuid, jobBudget);
     const results: CatchUpResult[] = [];
     let next = 0;
     const worker = async (): Promise<void> => {
@@ -542,7 +551,7 @@ export class ProjectionRuntime {
               safeViewCoverage,
             }
             : { maximumSuid };
-          results[index] = await this.catchUp(serviceId, identity, nowMs, {}, options);
+          results[index] = await catchUpOn(store, this.registry, serviceId, identity, nowMs, {}, options);
         }
       }
     };
@@ -552,6 +561,7 @@ export class ProjectionRuntime {
   }
 
   private async selectScheduledJobs(
+    store: ProjectionStore,
     serviceId: string,
     jobs: ReadonlyArray<{ readonly tag: string; readonly projector: string }>,
     maximumSuid: string | null | undefined,
@@ -559,7 +569,7 @@ export class ProjectionRuntime {
   ): Promise<Array<{ readonly tag: string; readonly projector: string }>> {
     const ordered = [...jobs].sort((left, right) =>
       compareSuid(left.tag, right.tag) || compareSuid(left.projector, right.projector));
-    const cursor = await this.store.readLiveProjectionPollCursor?.(serviceId);
+    const cursor = await store.readLiveProjectionPollCursor?.(serviceId);
     const start = cursor === undefined
       ? 0
       : ordered.findIndex((job) =>
@@ -568,7 +578,7 @@ export class ProjectionRuntime {
     const offset = start < 0 ? 0 : start;
     const rotated = [...ordered.slice(offset), ...ordered.slice(0, offset)];
     const frontier = maximumSuid === undefined
-      ? (await this.store.readAllEvents(serviceId, "")).at(-1)?.suid ?? ""
+      ? (await store.readAllEvents(serviceId, "")).at(-1)?.suid ?? ""
       : maximumSuid;
     const selected: Array<{ readonly tag: string; readonly projector: string }> = [];
     for (const job of rotated) {
@@ -576,7 +586,7 @@ export class ProjectionRuntime {
       const identity = tagStateIdentityForPolledTag(job.tag, job.projector, this.registry);
       if (identity === undefined) continue;
       if (maximumSuid !== null) {
-        const checkpoint = await this.store.readProjectionCheckpoint(serviceId, projectionIdFor(identity));
+        const checkpoint = await store.readProjectionCheckpoint(serviceId, projectionIdFor(identity));
         const lastSuid = checkpoint?.lastSuid ?? "";
         const caughtUp = lastSuid.length > 0 && (frontier === null || compareSuid(lastSuid, frontier) >= 0);
         if (caughtUp) continue;
@@ -585,7 +595,7 @@ export class ProjectionRuntime {
     }
     const last = selected[selected.length - 1];
     if (last !== undefined) {
-      await this.store.writeLiveProjectionPollCursor?.(serviceId, last);
+      await store.writeLiveProjectionPollCursor?.(serviceId, last);
     }
     return selected;
   }

@@ -124,13 +124,13 @@ export function runSelfTest() {
     {
       id: "omit-g44-settled-frontier",
       file: files.projection,
-      from: "if (options.maximumSuid === null || (\n          options.maximumSuid !== undefined && compareSuid(event.suid, options.maximumSuid) > 0\n        )) {",
+      from: "if (options.maximumSuid === null || (\n        options.maximumSuid !== undefined && compareSuid(event.suid, options.maximumSuid) > 0\n      )) {",
       to: "if (false) {",
     },
     {
       id: "omit-closed-prefix-certificate-gate",
       file: files.projection,
-      from: "if (certifiedClosedPrefixSuid === null || (\n          certifiedClosedPrefixSuid !== undefined && compareSuid(event.suid, certifiedClosedPrefixSuid) > 0\n        )) {",
+      from: "if (certifiedClosedPrefixSuid === null || (\n        certifiedClosedPrefixSuid !== undefined && compareSuid(event.suid, certifiedClosedPrefixSuid) > 0\n      )) {",
       to: "if (false) {",
     },
   ];

@@ -154,10 +154,10 @@ function assertSourceContracts(sources) {
   contains(projection, "const worker = async (): Promise<void> => {", "bounded live-poll worker");
   contains(projection, "const workerCount = Math.min(MAX_LIVE_PROJECTION_CONCURRENCY, selected.length);", "bounded live-poll worker count");
   contains(projection, "await Promise.all(Array.from({ length: workerCount }, () => worker()));", "parallel live-poll pool");
-  contains(projection, "results[index] = await this.catchUp", "stable live-poll result placement");
+  contains(projection, "results[index] = await catchUpOn(store, this.registry", "stable live-poll result placement");
   contains(projection, "readonly projectorId: string;", "projector identity result");
   contains(projection, "readonly tag: string;", "tag identity result");
-  contains(projection, "const tags = await this.store.listProjectionTags(serviceId);", "tag discovery stage");
+  contains(projection, "const tags = await store.listProjectionTags(serviceId);", "tag discovery stage");
   contains(projection, "for (const tag of tags)", "all-tag poll loop");
   contains(projection, "for (const projector of this.registry.registered())", "all-projector poll loop");
   contains(projection, "async pollRegistered(\n    serviceId: string,\n    nowMs: number,\n    maximumSuid?: string | null,", "pollRegistered frontier API");
@@ -247,7 +247,7 @@ function assertSourceContracts(sources) {
 }
 
 function contractMutationResults(sources) {
-  const projectionFence = "if (options.maximumSuid === null || (\n          options.maximumSuid !== undefined && compareSuid(event.suid, options.maximumSuid) > 0\n        )) {";
+  const projectionFence = "if (options.maximumSuid === null || (\n        options.maximumSuid !== undefined && compareSuid(event.suid, options.maximumSuid) > 0\n      )) {";
   const liveProjectionFence = "compareSuid(event.suid, options.maximumSuid) > 0";
   const workerFrontier = "await input.catchUp(coverage.frontierSuid);";
   const workerOrder = "await input.catchUp(coverage.frontierSuid);\n    await input.drainUnsafeKicks(coverage.frontierSuid);";

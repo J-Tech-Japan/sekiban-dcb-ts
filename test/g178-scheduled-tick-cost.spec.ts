@@ -51,6 +51,7 @@ function memoryStore(input: {
   settled: Map<string, PendingArrivalRecord>;
   findings: InconsistencyFinding[];
   failLate: boolean;
+  hasFindingCalls: number;
 } {
   const events = input.events ?? [];
   const tags = input.tags ?? [];
@@ -67,6 +68,7 @@ function memoryStore(input: {
     settled,
     findings,
     failLate: false,
+    hasFindingCalls: 0,
     initialize: async () => undefined,
     readAllEvents: async (_serviceId: string, since: string) => {
       suffixReads.push(since);
@@ -153,12 +155,14 @@ function memoryStore(input: {
       }
       findings.push(finding);
     },
-    hasFinding: async (serviceId: string, eventId: string, path: string, classification: InconsistencyFinding["classification"]) =>
-      findings.some((finding) =>
+    hasFinding: async (serviceId: string, eventId: string, path: string, classification: InconsistencyFinding["classification"]) => {
+      store.hasFindingCalls += 1;
+      return findings.some((finding) =>
         finding.serviceId === serviceId
         && finding.eventId === eventId
         && finding.path === path
-        && finding.classification === classification),
+        && finding.classification === classification);
+    },
     listFindings: async (serviceId?: string, eventId?: string) => findings.filter((finding) =>
       (serviceId === undefined || finding.serviceId === serviceId)
       && (eventId === undefined || finding.eventId === eventId)),
@@ -733,5 +737,66 @@ describe("SDT-G178 scheduled tick cost", () => {
     }
     expect(checkpoints.length).toBeGreaterThan(0);
     expect(checkpoints.length).toBeLessThanOrEqual(4);
+  });
+
+  it("does not query historical findings one-by-one when no pending rows remain", async () => {
+    const store = memoryStore({});
+    for (let index = 0; index < 500; index += 1) {
+      const eventId = `hist-${index}`;
+      store.findings.push({
+        serviceId: "svc",
+        eventId,
+        path: "room:b",
+        classification: "MISSING_STABLE",
+        firstObservedAt: 1_000,
+        lagBoundMs: MIN_STABILITY_HORIZON_MS,
+        observedAt: 30_000,
+      });
+      store.findings.push({
+        serviceId: "svc",
+        eventId,
+        path: "room:b",
+        classification: "RESOLVED_LATE",
+        firstObservedAt: 1_000,
+        lagBoundMs: MIN_STABILITY_HORIZON_MS,
+        observedAt: 31_000,
+      });
+    }
+    const detector = new InconsistencyDetector(store, { isExcludedAudited: async () => false });
+    store.hasFindingCalls = 0;
+    await detector.stabilize({ now: () => 40_000 }, "svc", { pendingBudget: 32 });
+    expect(store.hasFindingCalls).toBe(0);
+    expect(store.findings.filter((finding) => finding.classification === "RESOLVED_LATE")).toHaveLength(500);
+  });
+
+  it("does not keep a poll-scoped suffix cache after overlapping polls", async () => {
+    const events: StoredEvent[] = [];
+    const store = memoryStore({ events, tags: ["room:a"] });
+    let releaseFirst!: () => void;
+    const firstBlocked = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    let entered = 0;
+    const original = store.readAllEvents.bind(store);
+    store.readAllEvents = async (serviceId, since) => {
+      entered += 1;
+      if (entered === 1) await firstBlocked;
+      return original(serviceId, since);
+    };
+    const runtime = new ProjectionRuntime(store, registry);
+    const first = runtime.pollRegistered("svc", Date.now());
+    await Promise.resolve();
+    const second = runtime.pollRegistered("svc", Date.now());
+    releaseFirst();
+    await Promise.all([first, second]);
+    events.push(g32StoredEvent(g32Message({
+      serviceId: "svc",
+      tag: "room:a",
+      eventId: g32EventId("overlap"),
+      suid: g32Suid("overlap"),
+      eventTags: ["room:a"],
+    })));
+    const third = await runtime.pollRegistered("svc", Date.now());
+    expect(third[0]?.advancedSourceEvents).toBe(1);
   });
 });
