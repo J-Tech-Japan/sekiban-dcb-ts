@@ -156,6 +156,28 @@ live-projection polling. A retry storm repeats the D1 and CPU cost. Call
 `fullAuditPartitionBudget` default to 16. A larger budget does more D1 and
 Tag work in that tick.
 
+`scheduled()` also defaults live-projection polling to 4 behind jobs and
+stabilize to 32 incomplete pending rows. Caught-up live jobs do not consume
+the job budget. Both pages resume from durable per-service round-robin
+cursors, so continuous arrivals cannot pin the same first jobs or pending
+rows. Observation-only polls (`maximumSuid === null`) keep jobs visible
+without advancing that live-poll cursor. Jobs in one poll that share a
+checkpoint SUID share one suffix read. When `maximumSuid` is omitted, the
+job-selection frontier is a service-head SUID lookup, not a full history
+read. D1 and Postgres `readAllEvents` load arrivals in batches. Stabilize
+revalidates selected rows with keyed pending reads. A settlement tombstone
+is authoritative, including leftover Cosmos pending documents after an
+interrupted cleanup. A fully observed pending row is deleted only after
+late-resolution findings are written. Apply pipeline-D1
+`0025_scheduled_tick_cursors.sql` **before** upgrading the runtime.
+
+These defaults bound one invocation; they are not a guaranteed ceiling
+under the 1,000-request limit observed in #381. Residual cost still grows
+with checkpoint reads for caught-up jobs, per-event checkpoint writes
+inside a selected job, suffix length, two pending lists per stabilize,
+Cosmos settlement-document queries during those lists, open
+missing-finding reconciliation, and settled-row cleanup.
+
 A new tag outside the retained cursor stays BLOCK until the full audit
 finishes, one tick for each budget-sized group of partitions. A Queue
 consumer with `max_retries` of 3 can still dead-letter those new

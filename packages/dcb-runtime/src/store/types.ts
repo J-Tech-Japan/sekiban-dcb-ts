@@ -211,6 +211,23 @@ export interface DetectorStore {
     lagBoundMs: number,
   ): Promise<PendingArrivalRecord>;
   listPending(serviceId?: string): Promise<PendingArrivalRecord[]>;
+  /**
+   * Point read for one pending row. A settlement tombstone is authoritative:
+   * leftover pending documents for that event are cleaned up and treated as
+   * absent so a later stabilize cannot emit MISSING_STABLE.
+   */
+  readPending?(serviceId: string, eventId: string): Promise<PendingArrivalRecord | undefined>;
+  /** True when a settlement tombstone exists for this service/event pair. */
+  isPendingSettled?(serviceId: string, eventId: string): Promise<boolean>;
+  /**
+   * Delete a fully observed pending row after late-resolution findings are
+   * written. Implementations also retain a settled tombstone so a later
+   * duplicate delivery cannot reopen the row as MISSING_STABLE.
+   */
+  deletePending?(serviceId: string, eventId: string): Promise<void>;
+  /** Durable round-robin cursor: last examined incomplete pending event id. */
+  readStabilizeCursor?(serviceId: string): Promise<string | undefined>;
+  writeStabilizeCursor?(serviceId: string, eventId: string): Promise<void>;
   appendFinding(finding: InconsistencyFinding): Promise<void>;
   hasFinding(
     serviceId: string,
@@ -219,6 +236,8 @@ export interface DetectorStore {
     classification: InconsistencyClassification,
   ): Promise<boolean>;
   listFindings(serviceId?: string, eventId?: string): Promise<InconsistencyFinding[]>;
+  /** MISSING_STABLE rows that do not yet have a matching RESOLVED_LATE finding. */
+  listOpenMissingFindings?(serviceId?: string): Promise<InconsistencyFinding[]>;
   appendDeliveryIncident(incident: DeliveryIncident): Promise<void>;
   hasDeliveryIncident(serviceId: string, identityKey: string): Promise<boolean>;
   listDeliveryIncidents(serviceId?: string): Promise<DeliveryIncident[]>;
@@ -273,6 +292,8 @@ export interface ProjectionStatusWriteResult {
  */
 export interface ProjectionStore {
   readAllEvents(serviceId: string, since: string): Promise<StoredEvent[]>;
+  /** Latest service SUID without hydrating historical events or arrivals. */
+  readServiceHeadSuid?(serviceId: string): Promise<string>;
   /** Optional D1-backed detector for a newly admitted lower SUID. */
   findLateLowerSuid?(serviceId: string, checkpointSuid: string, checkpointUpdatedAt: number): Promise<StoredEvent | undefined>;
   /** Structured detector result; unknown evidence must not become a refusal. */
@@ -293,6 +314,12 @@ export interface ProjectionStore {
   projectionLag(serviceId: string, projectionId: string, tag: string): Promise<ProjectionLag>;
   /** Catch-up must persist an ORDER_VIOLATION before failing closed. */
   appendDeliveryIncident(incident: DeliveryIncident): Promise<void>;
+  /** Durable round-robin cursor for scheduled live-projection job paging. */
+  readLiveProjectionPollCursor?(serviceId: string): Promise<{ readonly tag: string; readonly projector: string } | undefined>;
+  writeLiveProjectionPollCursor?(
+    serviceId: string,
+    cursor: { readonly tag: string; readonly projector: string },
+  ): Promise<void>;
   /** Optional exact-row heartbeat read. Absent on providers without this registry. */
   readProjectionStatusHeartbeat?(
     serviceId: string,

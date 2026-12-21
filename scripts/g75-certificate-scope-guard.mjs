@@ -90,7 +90,8 @@ export function checkG75Sources(sources = sourceMap()) {
     "await runtime.catchUp(serviceId, parsed.value, Date.now());",
   ], "non-advancing diagnostic caller");
   requireContains(files.index, [
-    "await pollLiveProjections(env, { registry: composition.projectors, storeProvider, serviceIdentityProvider: serviceIdentity });",
+    "await pollLiveProjections(env, {",
+    "jobBudget: 4,",
   ], "ordinary scheduled caller");
   requireContains(files.test, [
     "unmarked direct catchUp and pollRegistered ignore absent, null, and malformed certificate fields",
@@ -123,13 +124,13 @@ export function runSelfTest() {
     {
       id: "omit-g44-settled-frontier",
       file: files.projection,
-      from: "if (options.maximumSuid === null || (\n          options.maximumSuid !== undefined && compareSuid(event.suid, options.maximumSuid) > 0\n        )) {",
+      from: "if (options.maximumSuid === null || (\n        options.maximumSuid !== undefined && compareSuid(event.suid, options.maximumSuid) > 0\n      )) {",
       to: "if (false) {",
     },
     {
       id: "omit-closed-prefix-certificate-gate",
       file: files.projection,
-      from: "if (certifiedClosedPrefixSuid === null || (\n          certifiedClosedPrefixSuid !== undefined && compareSuid(event.suid, certifiedClosedPrefixSuid) > 0\n        )) {",
+      from: "if (certifiedClosedPrefixSuid === null || (\n        certifiedClosedPrefixSuid !== undefined && compareSuid(event.suid, certifiedClosedPrefixSuid) > 0\n      )) {",
       to: "if (false) {",
     },
   ];

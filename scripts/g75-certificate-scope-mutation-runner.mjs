@@ -19,14 +19,14 @@ const mutations = Object.freeze([
   {
     id: "omit-g44-settled-frontier",
     sourceFile: "packages/dcb-runtime/src/projection/ProjectionRuntime.ts",
-    from: `if (options.maximumSuid === null || (\n          options.maximumSuid !== undefined && compareSuid(event.suid, options.maximumSuid) > 0\n        )) {`,
+    from: `if (options.maximumSuid === null || (\n        options.maximumSuid !== undefined && compareSuid(event.suid, options.maximumSuid) > 0\n      )) {`,
     to: "if (false) {",
     oracle: "certificate alone cannot replace the existing G44 settled frontier",
   },
   {
     id: "omit-closed-prefix-certificate-gate",
     sourceFile: "packages/dcb-runtime/src/projection/ProjectionRuntime.ts",
-    from: `if (certifiedClosedPrefixSuid === null || (\n          certifiedClosedPrefixSuid !== undefined && compareSuid(event.suid, certifiedClosedPrefixSuid) > 0\n        )) {`,
+    from: `if (certifiedClosedPrefixSuid === null || (\n        certifiedClosedPrefixSuid !== undefined && compareSuid(event.suid, certifiedClosedPrefixSuid) > 0\n      )) {`,
     to: "if (false) {",
     oracle: "safe view cannot advance beyond the certificate closed prefix",
   },

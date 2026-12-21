@@ -184,6 +184,7 @@
     "test:completeness:g168-suffix": "npm run build:packages && vitest run --config vitest.config.ts test/g168-finish-full-audit-suffix.spec.ts",
     "test:finish:full-audit-await": "npm run build:packages && vitest run --config vitest.config.ts test/g174-finish-full-audit-await.spec.ts",
     "test:queue:api-budget": "npm run build:packages && vitest run --config vitest.config.ts test/g176-queue-api-budget.spec.ts",
+    "test:scheduled:tick-cost": "npm run build:packages && vitest run --config vitest.config.ts test/g178-scheduled-tick-cost.spec.ts",
     "test:finish:ledger-consume": "npm run build:packages && vitest run --config vitest.config.ts test/g175-finish-ledger-consume.spec.ts",
     "test:repair:fence-held": "npm run build:packages && vitest run --config vitest.config.ts test/g170-repair-fence-held.spec.ts",
     "test:error-classification": "npm run build:packages && vitest run --config vitest.config.ts test/g78-error-classification.spec.ts && node scripts/g78-error-classification-guard.mjs",

@@ -33,16 +33,16 @@ function delayedStore(onRead: (active: number) => void): PipelineStore {
   let active = 0;
   return {
     initialize: async () => undefined,
-    readAllEvents: async () => {
+    readAllEvents: async () => [],
+    currentLagBound: async () => 0,
+    listProjectionTags: async () => ["room:one", "room:two", "reservation:one", "reservation:two"],
+    readProjectionCheckpoint: async () => {
       active += 1;
       onRead(active);
       await new Promise((resolve) => setTimeout(resolve, 10));
       active -= 1;
-      return [];
+      return undefined;
     },
-    currentLagBound: async () => 0,
-    listProjectionTags: async () => ["room:one", "room:two", "reservation:one", "reservation:two"],
-    readProjectionCheckpoint: async () => undefined,
     advanceProjectionCheckpoint: async () => true,
     projectionLag: async () => ({ serviceId: "g58", projectionId: "fixture", tag: "room:one", checkpointSuid: "", headSuid: "", behindEvents: 0 }),
     appendDeliveryIncident: async () => undefined,

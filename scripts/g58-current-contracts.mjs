@@ -138,7 +138,8 @@ function assertSourceContracts(sources) {
 
   contains(live, "maximumSuid?: string | null;", "live-poll maximum frontier option");
   contains(live, "{ maximumSuid: options.maximumSuid },", "single-tag maximum frontier propagation");
-  contains(live, "const results = await runtime.pollRegistered(serviceId, attemptedAt, options.maximumSuid);", "registered maximum frontier propagation");
+  contains(live, "const results = await runtime.pollRegistered(", "registered maximum frontier propagation");
+  contains(live, "options.maximumSuid,", "registered maximum frontier argument");
   contains(live, "await notifyObserver(options.observer, \"onAttempt\", { env, serviceId, projectorIds, attemptedAt });", "attempt lifecycle");
   contains(live, "await notifyOutcomes(options.observer, serviceId, projectorIds, attemptedAt, results, options.maximumSuid, env);", "successful outcome lifecycle");
   contains(live, "await notifyOutcomes(options.observer, serviceId, projectorIds, attemptedAt, [], options.maximumSuid, env, error);", "throwing outcome lifecycle");
@@ -151,12 +152,12 @@ function assertSourceContracts(sources) {
   contains(projection, "export const MAX_LIVE_PROJECTION_CONCURRENCY = 8;", "bounded live-poll width");
   contains(projection, "const jobs: Array<{ readonly tag: string; readonly projector: string }> = [];", "live-poll job list");
   contains(projection, "const worker = async (): Promise<void> => {", "bounded live-poll worker");
-  contains(projection, "const workerCount = Math.min(MAX_LIVE_PROJECTION_CONCURRENCY, jobs.length);", "bounded live-poll worker count");
+  contains(projection, "const workerCount = Math.min(MAX_LIVE_PROJECTION_CONCURRENCY, selected.length);", "bounded live-poll worker count");
   contains(projection, "await Promise.all(Array.from({ length: workerCount }, () => worker()));", "parallel live-poll pool");
-  contains(projection, "results[index] = await this.catchUp", "stable live-poll result placement");
+  contains(projection, "results[index] = await catchUpOn(store, this.registry", "stable live-poll result placement");
   contains(projection, "readonly projectorId: string;", "projector identity result");
   contains(projection, "readonly tag: string;", "tag identity result");
-  contains(projection, "const tags = await this.store.listProjectionTags(serviceId);", "tag discovery stage");
+  contains(projection, "const tags = await store.listProjectionTags(serviceId);", "tag discovery stage");
   contains(projection, "for (const tag of tags)", "all-tag poll loop");
   contains(projection, "for (const projector of this.registry.registered())", "all-projector poll loop");
   contains(projection, "async pollRegistered(\n    serviceId: string,\n    nowMs: number,\n    maximumSuid?: string | null,", "pollRegistered frontier API");
@@ -246,7 +247,7 @@ function assertSourceContracts(sources) {
 }
 
 function contractMutationResults(sources) {
-  const projectionFence = "if (options.maximumSuid === null || (\n          options.maximumSuid !== undefined && compareSuid(event.suid, options.maximumSuid) > 0\n        )) {";
+  const projectionFence = "if (options.maximumSuid === null || (\n        options.maximumSuid !== undefined && compareSuid(event.suid, options.maximumSuid) > 0\n      )) {";
   const liveProjectionFence = "compareSuid(event.suid, options.maximumSuid) > 0";
   const workerFrontier = "await input.catchUp(coverage.frontierSuid);";
   const workerOrder = "await input.catchUp(coverage.frontierSuid);\n    await input.drainUnsafeKicks(coverage.frontierSuid);";

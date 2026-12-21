@@ -156,6 +156,25 @@ CREATE TABLE IF NOT EXISTS serialized_dcb_projection_checkpoints (
   updated_at BIGINT NOT NULL,
   PRIMARY KEY (service_id, projection_id)
 );
+
+CREATE TABLE IF NOT EXISTS serialized_dcb_pending_settlements (
+  service_id TEXT NOT NULL,
+  event_id TEXT NOT NULL,
+  attempt_id TEXT NOT NULL,
+  suid TEXT NOT NULL,
+  expected_paths JSONB NOT NULL,
+  observed_paths JSONB NOT NULL,
+  first_observed_at BIGINT NOT NULL,
+  lag_bound_ms BIGINT NOT NULL,
+  PRIMARY KEY (service_id, event_id)
+);
+
+CREATE TABLE IF NOT EXISTS serialized_dcb_scheduled_tick_cursors (
+  service_id TEXT PRIMARY KEY,
+  stabilize_event_id TEXT,
+  live_poll_tag TEXT,
+  live_poll_projector TEXT
+);
 `;
 
 function asString(value: unknown, name: string): string {
@@ -682,11 +701,19 @@ export class PostgresEventStore implements EventStore, DetectorStore, Projection
         ORDER BY e."SortableUniqueId" ASC, e."Id" ASC`,
       [serviceId, since],
     );
-    const events: StoredEvent[] = [];
-    for (const row of rows) {
-      events.push(await this.eventFromRow(row));
-    }
-    return events;
+    return this.eventsFromRows(serviceId, rows);
+  }
+
+  async readServiceHeadSuid(serviceId: string): Promise<string> {
+    const rows = await this.query(
+      `SELECT "SortableUniqueId" AS suid FROM dcb_events
+        WHERE "ServiceId" = $1
+        ORDER BY "SortableUniqueId" DESC
+        LIMIT 1`,
+      [serviceId],
+    );
+    const suid = rows[0]?.suid;
+    return typeof suid === "string" ? suid : "";
   }
 
   async currentLagBound(serviceId: string, nowMs?: number): Promise<number> {
@@ -835,7 +862,18 @@ export class PostgresEventStore implements EventStore, DetectorStore, Projection
     lagBoundMs: number,
   ): Promise<PendingArrivalRecord> {
     const sql = this.requireSql();
+    let settledReturn: PendingArrivalRecord | undefined;
     await sql.begin(async (transaction) => {
+      const settledRow = (await transaction.unsafe(
+        `SELECT service_id, event_id, attempt_id, suid, expected_paths, observed_paths, first_observed_at, lag_bound_ms
+           FROM serialized_dcb_pending_settlements
+          WHERE service_id = $1 AND event_id = $2`,
+        [message.serviceId, message.eventId],
+      ) as unknown as DbRow[])[0];
+      if (settledRow !== undefined) {
+        settledReturn = pendingFrom(settledRow);
+        return;
+      }
       const existing = (await transaction.unsafe(
         `SELECT service_id, event_id, attempt_id, suid, expected_paths, observed_paths, first_observed_at, lag_bound_ms
            FROM serialized_dcb_pending_arrivals
@@ -843,6 +881,16 @@ export class PostgresEventStore implements EventStore, DetectorStore, Projection
           FOR UPDATE`,
         [message.serviceId, message.eventId],
       ) as unknown as DbRow[])[0];
+      const settledAfterLock = (await transaction.unsafe(
+        `SELECT service_id, event_id, attempt_id, suid, expected_paths, observed_paths, first_observed_at, lag_bound_ms
+           FROM serialized_dcb_pending_settlements
+          WHERE service_id = $1 AND event_id = $2`,
+        [message.serviceId, message.eventId],
+      ) as unknown as DbRow[])[0];
+      if (settledAfterLock !== undefined) {
+        settledReturn = pendingFrom(settledAfterLock);
+        return;
+      }
       if (existing === undefined) {
         await transaction.unsafe(
           `INSERT INTO serialized_dcb_pending_arrivals
@@ -880,8 +928,32 @@ export class PostgresEventStore implements EventStore, DetectorStore, Projection
         );
       }
     });
+    if (settledReturn !== undefined) {
+      if (settledReturn.attemptId !== message.attemptId || settledReturn.suid !== message.suid) {
+        throw new Error(`EventId ${message.eventId} has contradictory pending-arrival identity`);
+      }
+      return settledReturn;
+    }
+    const settled = await this.settledById(message.serviceId, message.eventId);
+    if (settled !== undefined) {
+      if (settled.attemptId !== message.attemptId || settled.suid !== message.suid) {
+        throw new Error(`EventId ${message.eventId} has contradictory pending-arrival identity`);
+      }
+      await this.query(
+        `DELETE FROM serialized_dcb_pending_arrivals WHERE service_id = $1 AND event_id = $2`,
+        [message.serviceId, message.eventId],
+      );
+      return settled;
+    }
     const pending = await this.pendingById(message.serviceId, message.eventId);
     if (pending === undefined) {
+      const settledLate = await this.settledById(message.serviceId, message.eventId);
+      if (settledLate !== undefined) {
+        if (settledLate.attemptId !== message.attemptId || settledLate.suid !== message.suid) {
+          throw new Error(`EventId ${message.eventId} has contradictory pending-arrival identity`);
+        }
+        return settledLate;
+      }
       throw new Error("PostgreSQL pending record was not persisted");
     }
     return pending;
@@ -890,18 +962,121 @@ export class PostgresEventStore implements EventStore, DetectorStore, Projection
   async listPending(serviceId?: string): Promise<PendingArrivalRecord[]> {
     const rows = serviceId === undefined
       ? await this.query(
-        `SELECT service_id, event_id, attempt_id, suid, expected_paths, observed_paths, first_observed_at, lag_bound_ms
-           FROM serialized_dcb_pending_arrivals
-          ORDER BY service_id ASC, event_id ASC`,
+        `SELECT pending.service_id, pending.event_id, pending.attempt_id, pending.suid, pending.expected_paths, pending.observed_paths, pending.first_observed_at, pending.lag_bound_ms
+           FROM serialized_dcb_pending_arrivals AS pending
+          WHERE NOT EXISTS (
+            SELECT 1 FROM serialized_dcb_pending_settlements AS settled
+             WHERE settled.service_id = pending.service_id AND settled.event_id = pending.event_id
+          )
+          ORDER BY pending.service_id ASC, pending.event_id ASC`,
       )
       : await this.query(
-        `SELECT service_id, event_id, attempt_id, suid, expected_paths, observed_paths, first_observed_at, lag_bound_ms
-           FROM serialized_dcb_pending_arrivals
-          WHERE service_id = $1
-          ORDER BY event_id ASC`,
+        `SELECT pending.service_id, pending.event_id, pending.attempt_id, pending.suid, pending.expected_paths, pending.observed_paths, pending.first_observed_at, pending.lag_bound_ms
+           FROM serialized_dcb_pending_arrivals AS pending
+          WHERE pending.service_id = $1
+            AND NOT EXISTS (
+              SELECT 1 FROM serialized_dcb_pending_settlements AS settled
+               WHERE settled.service_id = pending.service_id AND settled.event_id = pending.event_id
+            )
+          ORDER BY pending.event_id ASC`,
         [serviceId],
       );
     return rows.map(pendingFrom);
+  }
+
+  async readPending(serviceId: string, eventId: string): Promise<PendingArrivalRecord | undefined> {
+    const settled = await this.settledById(serviceId, eventId);
+    if (settled !== undefined) {
+      await this.query(
+        `DELETE FROM serialized_dcb_pending_arrivals WHERE service_id = $1 AND event_id = $2`,
+        [serviceId, eventId],
+      );
+      return undefined;
+    }
+    return this.pendingById(serviceId, eventId);
+  }
+
+  async isPendingSettled(serviceId: string, eventId: string): Promise<boolean> {
+    return (await this.settledById(serviceId, eventId)) !== undefined;
+  }
+
+  async deletePending(serviceId: string, eventId: string): Promise<void> {
+    const sql = this.requireSql();
+    await sql.begin(async (transaction) => {
+      const pending = (await transaction.unsafe(
+        `SELECT service_id, event_id, attempt_id, suid, expected_paths, observed_paths, first_observed_at, lag_bound_ms
+           FROM serialized_dcb_pending_arrivals
+          WHERE service_id = $1 AND event_id = $2
+          FOR UPDATE`,
+        [serviceId, eventId],
+      ) as unknown as DbRow[])[0];
+      if (pending !== undefined) {
+        const record = pendingFrom(pending);
+        await transaction.unsafe(
+          `INSERT INTO serialized_dcb_pending_settlements
+             (service_id, event_id, attempt_id, suid, expected_paths, observed_paths, first_observed_at, lag_bound_ms)
+           VALUES ($1, $2, $3, $4, $5::text::jsonb, $6::text::jsonb, $7, $8)
+           ON CONFLICT (service_id, event_id) DO NOTHING`,
+          [
+            record.serviceId,
+            record.eventId,
+            record.attemptId,
+            record.suid,
+            JSON.stringify(record.expectedPaths),
+            JSON.stringify(record.observedPaths),
+            record.firstObservedAt,
+            record.lagBoundMs,
+          ],
+        );
+      }
+      await transaction.unsafe(
+        `DELETE FROM serialized_dcb_pending_arrivals WHERE service_id = $1 AND event_id = $2`,
+        [serviceId, eventId],
+      );
+    });
+  }
+
+  async readStabilizeCursor(serviceId: string): Promise<string | undefined> {
+    const rows = await this.query(
+      `SELECT stabilize_event_id FROM serialized_dcb_scheduled_tick_cursors WHERE service_id = $1`,
+      [serviceId],
+    );
+    const value = rows[0]?.stabilize_event_id;
+    return typeof value === "string" && value.length > 0 ? value : undefined;
+  }
+
+  async writeStabilizeCursor(serviceId: string, eventId: string): Promise<void> {
+    await this.query(
+      `INSERT INTO serialized_dcb_scheduled_tick_cursors (service_id, stabilize_event_id)
+       VALUES ($1, $2)
+       ON CONFLICT (service_id) DO UPDATE SET stabilize_event_id = EXCLUDED.stabilize_event_id`,
+      [serviceId, eventId],
+    );
+  }
+
+  async readLiveProjectionPollCursor(serviceId: string): Promise<{ readonly tag: string; readonly projector: string } | undefined> {
+    const rows = await this.query(
+      `SELECT live_poll_tag, live_poll_projector FROM serialized_dcb_scheduled_tick_cursors WHERE service_id = $1`,
+      [serviceId],
+    );
+    const tag = rows[0]?.live_poll_tag;
+    const projector = rows[0]?.live_poll_projector;
+    if (typeof tag !== "string" || typeof projector !== "string") return undefined;
+    return { tag, projector };
+  }
+
+  async writeLiveProjectionPollCursor(
+    serviceId: string,
+    cursor: { readonly tag: string; readonly projector: string },
+  ): Promise<void> {
+    await this.query(
+      `INSERT INTO serialized_dcb_scheduled_tick_cursors (service_id, live_poll_tag, live_poll_projector)
+       VALUES ($1, $2, $3)
+       ON CONFLICT (service_id) DO UPDATE SET
+         live_poll_tag = EXCLUDED.live_poll_tag,
+         live_poll_projector = EXCLUDED.live_poll_projector`,
+      [serviceId, cursor.tag, cursor.projector],
+    );
   }
 
   async appendFinding(finding: InconsistencyFinding): Promise<void> {
@@ -1029,6 +1204,33 @@ export class PostgresEventStore implements EventStore, DetectorStore, Projection
     return rows.map(findingFrom);
   }
 
+  async listOpenMissingFindings(serviceId?: string): Promise<InconsistencyFinding[]> {
+    const values: string[] = [];
+    const predicates = [
+      "missing.classification = 'MISSING_STABLE'",
+      `NOT EXISTS (
+         SELECT 1 FROM serialized_dcb_inconsistency_findings AS resolved
+          WHERE resolved.service_id = missing.service_id
+            AND resolved.event_id = missing.event_id
+            AND resolved.path = missing.path
+            AND resolved.classification = 'RESOLVED_LATE'
+       )`,
+    ];
+    if (serviceId !== undefined) {
+      values.push(serviceId);
+      predicates.unshift(`missing.service_id = $${values.length}`);
+    }
+    const rows = await this.query(
+      `SELECT missing.service_id, missing.event_id, missing.path, missing.classification,
+              missing.first_observed_at, missing.lag_bound_ms, missing.observed_at
+         FROM serialized_dcb_inconsistency_findings AS missing
+        WHERE ${predicates.join(" AND ")}
+        ORDER BY missing.sequence ASC`,
+      values,
+    );
+    return rows.map(findingFrom);
+  }
+
   private requireSql(): SqlClient {
     if (this.sql === undefined) {
       throw new Error("PostgresEventStore.initialize() must complete before use");
@@ -1096,6 +1298,73 @@ export class PostgresEventStore implements EventStore, DetectorStore, Projection
         lagMs: asNumber(arrival.lag_ms, "lag_ms"),
       })),
     };
+  }
+
+  private async eventsFromRows(serviceId: string, rows: readonly DbRow[]): Promise<StoredEvent[]> {
+    if (rows.length === 0) return [];
+    const arrivalsByEvent = new Map<string, DbRow[]>();
+    const eventIds = rows.map((row) => asString(row.event_id, "event_id"));
+    for (let offset = 0; offset < eventIds.length; offset += 80) {
+      const chunk = eventIds.slice(offset, offset + 80);
+      const placeholders = chunk.map((_, index) => `$${index + 2}`).join(", ");
+      const arrivals = await this.query(
+        `SELECT service_id, event_id::text AS event_id, tag, enqueued_at, arrived_at, lag_ms
+           FROM serialized_dcb_event_arrivals
+          WHERE service_id = $1 AND event_id::text IN (${placeholders})
+          ORDER BY event_id ASC, tag ASC`,
+        [serviceId, ...chunk],
+      );
+      for (const arrival of arrivals) {
+        const eventId = asString(arrival.event_id, "event_id");
+        const list = arrivalsByEvent.get(eventId) ?? [];
+        list.push(arrival);
+        arrivalsByEvent.set(eventId, list);
+      }
+    }
+    return rows.map((row) => this.storedEventFrom(row, arrivalsByEvent.get(asString(row.event_id, "event_id")) ?? []));
+  }
+
+  private storedEventFrom(row: DbRow, arrivals: readonly DbRow[]): StoredEvent {
+    const serviceId = asString(row.service_id, "service_id");
+    const eventId = asString(row.event_id, "event_id");
+    return {
+      serviceId,
+      id: eventId,
+      eventId,
+      sortableUniqueId: asString(row.suid, "suid"),
+      suid: asString(row.suid, "suid"),
+      payload: asString(row.payload, "payload"),
+      tags: asStringArray(row.event_tags, "event_tags"),
+      eventTags: asStringArray(row.event_tags, "event_tags"),
+      eventType: asString(row.event_type, "event_type"),
+      timestamp: canonicalUtcTimestamp(row.timestamp, "timestamp"),
+      causationId: nullableString(row.causation_id, "causation_id"),
+      correlationId: nullableString(row.correlation_id, "correlation_id"),
+      executedUser: nullableString(row.executed_user, "executed_user"),
+      provenance: "g32",
+      firstArrivedAt: asNumber(row.first_arrived_at, "first_arrived_at"),
+      lastArrivedAt: asNumber(row.last_arrived_at, "last_arrived_at"),
+      maxDeliveryLagMs: asNumber(row.max_delivery_lag_ms, "max_delivery_lag_ms"),
+      arrivals: arrivals.map((arrival): DeliveryLagRecord => ({
+        serviceId: asString(arrival.service_id, "service_id"),
+        eventId: asString(arrival.event_id, "event_id"),
+        tag: asString(arrival.tag, "tag"),
+        enqueuedAt: asNumber(arrival.enqueued_at, "enqueued_at"),
+        arrivedAt: asNumber(arrival.arrived_at, "arrived_at"),
+        lagMs: asNumber(arrival.lag_ms, "lag_ms"),
+      })),
+    };
+  }
+
+  private async settledById(serviceId: string, eventId: string): Promise<PendingArrivalRecord | undefined> {
+    const rows = await this.query(
+      `SELECT service_id, event_id, attempt_id, suid, expected_paths, observed_paths, first_observed_at, lag_bound_ms
+         FROM serialized_dcb_pending_settlements
+        WHERE service_id = $1 AND event_id = $2`,
+      [serviceId, eventId],
+    );
+    const row = rows[0];
+    return row === undefined ? undefined : pendingFrom(row);
   }
 
   private async pendingById(serviceId: string, eventId: string): Promise<PendingArrivalRecord | undefined> {

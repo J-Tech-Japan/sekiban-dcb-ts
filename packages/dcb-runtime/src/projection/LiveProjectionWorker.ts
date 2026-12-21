@@ -97,6 +97,11 @@ export interface ProjectionPollOptions {
   serviceIdentityProvider?: ServiceIdentityProvider;
   /** Observation-only lifecycle sink; it cannot alter projection decisions. */
   observer?: LiveProjectionPollObserver;
+  /**
+   * Scheduled paging. Omitted polls keep the unbounded registered-job walk.
+   * A caught-up job does not consume this budget.
+   */
+  jobBudget?: number;
 }
 
 function sharedStore(env: LiveProjectionEnv, provider: StoreProvider): PipelineStore {
@@ -303,11 +308,23 @@ export async function pollLiveProjections(
         serviceId,
         options.allocatorLineageId,
         options.safeViewCoverage,
+        options.jobBudget,
       );
       await notifyOutcomes(options.observer, serviceId, projectorIds, attemptedAt, results, options.maximumSuid, env);
       return results;
     }
-    const results = await runtime.pollRegistered(serviceId, attemptedAt, options.maximumSuid);
+    const results = await runtime.pollRegistered(
+      serviceId,
+      attemptedAt,
+      options.maximumSuid,
+      undefined,
+      undefined,
+      false,
+      undefined,
+      undefined,
+      undefined,
+      options.jobBudget,
+    );
     await notifyOutcomes(options.observer, serviceId, projectorIds, attemptedAt, results, options.maximumSuid, env);
     return results;
   } catch (error) {

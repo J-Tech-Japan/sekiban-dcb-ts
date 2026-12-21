@@ -853,7 +853,18 @@ export class D1EventStore implements EventStore, DetectorStore, ProjectionStore,
       serviceId,
       since,
     );
-    return Promise.all(rows.map((row) => this.eventFromRow(row)));
+    return this.eventsFromRows(serviceId, rows);
+  }
+
+  async readServiceHeadSuid(serviceId: string): Promise<string> {
+    this.ready();
+    const row = await this.database.prepare(
+      `SELECT "SortableUniqueId" AS suid FROM dcb_events
+        WHERE "ServiceId" = ?
+        ORDER BY "SortableUniqueId" COLLATE BINARY DESC
+        LIMIT 1`,
+    ).bind(serviceId).first<{ suid: string }>();
+    return row?.suid ?? "";
   }
 
   /**
@@ -1188,13 +1199,24 @@ export class D1EventStore implements EventStore, DetectorStore, ProjectionStore,
 
   async upsertPending(message: DownstreamOutboxMessage, firstObservedAt: number, lagBoundMs: number): Promise<PendingArrivalRecord> {
     this.ready();
+    const settled = await this.settledById(message.serviceId, message.eventId);
+    if (settled !== undefined) {
+      if (settled.attemptId !== message.attemptId || settled.suid !== message.suid) {
+        throw new D1IdentityConflictError(`EventId ${message.eventId} has contradictory pending-arrival identity`);
+      }
+      return settled;
+    }
     const expectedJson = jsonArray(message.eventTags);
     const observedJson = jsonArray([message.tag]);
     const statements: D1PreparedStatement[] = [
       this.database.prepare(
         `INSERT INTO serialized_dcb_pending_arrivals
            (service_id, event_id, attempt_id, suid, expected_paths, observed_paths, first_observed_at, lag_bound_ms)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         SELECT ?, ?, ?, ?, ?, ?, ?, ?
+          WHERE NOT EXISTS (
+            SELECT 1 FROM serialized_dcb_pending_settlements
+             WHERE service_id = ? AND event_id = ?
+          )
          ON CONFLICT (service_id, event_id) DO NOTHING`,
       ).bind(
         message.serviceId,
@@ -1205,6 +1227,8 @@ export class D1EventStore implements EventStore, DetectorStore, ProjectionStore,
         observedJson,
         firstObservedAt,
         lagBoundMs,
+        message.serviceId,
+        message.eventId,
       ),
       // JSON1 performs the set union inside the atomic UPDATE. There is no
       // TypeScript read/merge/write window under concurrent deliveries.
@@ -1228,7 +1252,11 @@ export class D1EventStore implements EventStore, DetectorStore, ProjectionStore,
                 ), '[]'),
                 lag_bound_ms = MAX(lag_bound_ms, ?)
           WHERE service_id = ? AND event_id = ? AND attempt_id = ?
-            AND suid COLLATE BINARY = ? COLLATE BINARY`,
+            AND suid COLLATE BINARY = ? COLLATE BINARY
+            AND NOT EXISTS (
+              SELECT 1 FROM serialized_dcb_pending_settlements
+               WHERE service_id = pending.service_id AND event_id = pending.event_id
+            )`,
       ).bind(
         expectedJson,
         observedJson,
@@ -1240,8 +1268,27 @@ export class D1EventStore implements EventStore, DetectorStore, ProjectionStore,
       ),
     ];
     await this.batch("upsertPending", statements);
+    const settledAfter = await this.settledById(message.serviceId, message.eventId);
+    if (settledAfter !== undefined) {
+      if (settledAfter.attemptId !== message.attemptId || settledAfter.suid !== message.suid) {
+        throw new D1IdentityConflictError(`EventId ${message.eventId} has contradictory pending-arrival identity`);
+      }
+      await this.database.prepare(
+        `DELETE FROM serialized_dcb_pending_arrivals WHERE service_id = ? AND event_id = ?`,
+      ).bind(message.serviceId, message.eventId).run();
+      return settledAfter;
+    }
     const pending = await this.pendingById(message.serviceId, message.eventId);
-    if (pending === undefined) throw new Error("D1 pending arrival was not persisted");
+    if (pending === undefined) {
+      const settledLate = await this.settledById(message.serviceId, message.eventId);
+      if (settledLate !== undefined) {
+        if (settledLate.attemptId !== message.attemptId || settledLate.suid !== message.suid) {
+          throw new D1IdentityConflictError(`EventId ${message.eventId} has contradictory pending-arrival identity`);
+        }
+        return settledLate;
+      }
+      throw new Error("D1 pending arrival was not persisted");
+    }
     if (pending.attemptId !== message.attemptId || pending.suid !== message.suid) {
       throw new D1IdentityConflictError(`EventId ${message.eventId} has contradictory pending-arrival identity`);
     }
@@ -1253,17 +1300,99 @@ export class D1EventStore implements EventStore, DetectorStore, ProjectionStore,
     const rows = serviceId === undefined
       ? await this.rows(
         `SELECT service_id, event_id, attempt_id, suid, expected_paths, observed_paths, first_observed_at, lag_bound_ms
-           FROM serialized_dcb_pending_arrivals
+           FROM serialized_dcb_pending_arrivals AS pending
+          WHERE NOT EXISTS (
+            SELECT 1 FROM serialized_dcb_pending_settlements AS settled
+             WHERE settled.service_id = pending.service_id AND settled.event_id = pending.event_id
+          )
           ORDER BY service_id COLLATE BINARY ASC, event_id COLLATE BINARY ASC`,
       )
       : await this.rows(
         `SELECT service_id, event_id, attempt_id, suid, expected_paths, observed_paths, first_observed_at, lag_bound_ms
-           FROM serialized_dcb_pending_arrivals
+           FROM serialized_dcb_pending_arrivals AS pending
           WHERE service_id = ?
+            AND NOT EXISTS (
+              SELECT 1 FROM serialized_dcb_pending_settlements AS settled
+               WHERE settled.service_id = pending.service_id AND settled.event_id = pending.event_id
+            )
           ORDER BY event_id COLLATE BINARY ASC`,
         serviceId,
       );
     return rows.map(pendingFrom);
+  }
+
+  async readPending(serviceId: string, eventId: string): Promise<PendingArrivalRecord | undefined> {
+    this.ready();
+    const settled = await this.settledById(serviceId, eventId);
+    if (settled !== undefined) {
+      await this.database.prepare(
+        `DELETE FROM serialized_dcb_pending_arrivals WHERE service_id = ? AND event_id = ?`,
+      ).bind(serviceId, eventId).run();
+      return undefined;
+    }
+    return this.pendingById(serviceId, eventId);
+  }
+
+  async isPendingSettled(serviceId: string, eventId: string): Promise<boolean> {
+    this.ready();
+    return (await this.settledById(serviceId, eventId)) !== undefined;
+  }
+
+  async deletePending(serviceId: string, eventId: string): Promise<void> {
+    this.ready();
+    await this.database.batch([
+      this.database.prepare(
+        `INSERT INTO serialized_dcb_pending_settlements
+           (service_id, event_id, attempt_id, suid, expected_paths, observed_paths, first_observed_at, lag_bound_ms)
+         SELECT service_id, event_id, attempt_id, suid, expected_paths, observed_paths, first_observed_at, lag_bound_ms
+           FROM serialized_dcb_pending_arrivals
+          WHERE service_id = ? AND event_id = ?
+         ON CONFLICT (service_id, event_id) DO NOTHING`,
+      ).bind(serviceId, eventId),
+      this.database.prepare(
+        `DELETE FROM serialized_dcb_pending_arrivals WHERE service_id = ? AND event_id = ?`,
+      ).bind(serviceId, eventId),
+    ]);
+  }
+
+  async readStabilizeCursor(serviceId: string): Promise<string | undefined> {
+    this.ready();
+    const row = await this.database.prepare(
+      `SELECT stabilize_event_id FROM serialized_dcb_scheduled_tick_cursors WHERE service_id = ?`,
+    ).bind(serviceId).first<{ stabilize_event_id: string | null }>();
+    return row?.stabilize_event_id ?? undefined;
+  }
+
+  async writeStabilizeCursor(serviceId: string, eventId: string): Promise<void> {
+    this.ready();
+    await this.database.prepare(
+      `INSERT INTO serialized_dcb_scheduled_tick_cursors (service_id, stabilize_event_id)
+       VALUES (?, ?)
+       ON CONFLICT (service_id) DO UPDATE SET stabilize_event_id = excluded.stabilize_event_id`,
+    ).bind(serviceId, eventId).run();
+  }
+
+  async readLiveProjectionPollCursor(serviceId: string): Promise<{ readonly tag: string; readonly projector: string } | undefined> {
+    this.ready();
+    const row = await this.database.prepare(
+      `SELECT live_poll_tag, live_poll_projector FROM serialized_dcb_scheduled_tick_cursors WHERE service_id = ?`,
+    ).bind(serviceId).first<{ live_poll_tag: string | null; live_poll_projector: string | null }>();
+    if (row?.live_poll_tag == null || row.live_poll_projector == null) return undefined;
+    return { tag: row.live_poll_tag, projector: row.live_poll_projector };
+  }
+
+  async writeLiveProjectionPollCursor(
+    serviceId: string,
+    cursor: { readonly tag: string; readonly projector: string },
+  ): Promise<void> {
+    this.ready();
+    await this.database.prepare(
+      `INSERT INTO serialized_dcb_scheduled_tick_cursors (service_id, live_poll_tag, live_poll_projector)
+       VALUES (?, ?, ?)
+       ON CONFLICT (service_id) DO UPDATE SET
+         live_poll_tag = excluded.live_poll_tag,
+         live_poll_projector = excluded.live_poll_projector`,
+    ).bind(serviceId, cursor.tag, cursor.projector).run();
   }
 
   async appendFinding(finding: InconsistencyFinding): Promise<void> {
@@ -1317,6 +1446,42 @@ export class D1EventStore implements EventStore, DetectorStore, ProjectionStore,
         ORDER BY sequence ASC`,
       ...values,
     );
+    return rows.map(findingFrom);
+  }
+
+  async listOpenMissingFindings(serviceId?: string): Promise<InconsistencyFinding[]> {
+    this.ready();
+    const rows = serviceId === undefined
+      ? await this.rows(
+        `SELECT missing.service_id, missing.event_id, missing.path, missing.classification,
+                missing.first_observed_at, missing.lag_bound_ms, missing.observed_at
+           FROM serialized_dcb_inconsistency_findings AS missing
+          WHERE missing.classification = 'MISSING_STABLE'
+            AND NOT EXISTS (
+              SELECT 1 FROM serialized_dcb_inconsistency_findings AS resolved
+               WHERE resolved.service_id = missing.service_id
+                 AND resolved.event_id = missing.event_id
+                 AND resolved.path = missing.path
+                 AND resolved.classification = 'RESOLVED_LATE'
+            )
+          ORDER BY missing.sequence ASC`,
+      )
+      : await this.rows(
+        `SELECT missing.service_id, missing.event_id, missing.path, missing.classification,
+                missing.first_observed_at, missing.lag_bound_ms, missing.observed_at
+           FROM serialized_dcb_inconsistency_findings AS missing
+          WHERE missing.service_id = ?
+            AND missing.classification = 'MISSING_STABLE'
+            AND NOT EXISTS (
+              SELECT 1 FROM serialized_dcb_inconsistency_findings AS resolved
+               WHERE resolved.service_id = missing.service_id
+                 AND resolved.event_id = missing.event_id
+                 AND resolved.path = missing.path
+                 AND resolved.classification = 'RESOLVED_LATE'
+            )
+          ORDER BY missing.sequence ASC`,
+        serviceId,
+      );
     return rows.map(findingFrom);
   }
 
@@ -1412,6 +1577,41 @@ export class D1EventStore implements EventStore, DetectorStore, ProjectionStore,
       asString(row.event_id, "event_id"),
     );
     return eventFrom(row, arrivals);
+  }
+
+  private async eventsFromRows(serviceId: string, rows: readonly D1Row[]): Promise<StoredEvent[]> {
+    if (rows.length === 0) return [];
+    const arrivalsByEvent = new Map<string, D1Row[]>();
+    const eventIds = rows.map((row) => asString(row.event_id, "event_id"));
+    for (let offset = 0; offset < eventIds.length; offset += 80) {
+      const chunk = eventIds.slice(offset, offset + 80);
+      const placeholders = chunk.map(() => "?").join(", ");
+      const arrivals = await this.rows(
+        `SELECT service_id, event_id, tag, enqueued_at, arrived_at, lag_ms
+           FROM serialized_dcb_event_arrivals
+          WHERE service_id = ? AND event_id IN (${placeholders})
+          ORDER BY event_id COLLATE BINARY ASC, tag COLLATE BINARY ASC`,
+        serviceId,
+        ...chunk,
+      );
+      for (const arrival of arrivals) {
+        const eventId = asString(arrival.event_id, "arrival.event_id");
+        const list = arrivalsByEvent.get(eventId) ?? [];
+        list.push(arrival);
+        arrivalsByEvent.set(eventId, list);
+      }
+    }
+    return rows.map((row) => eventFrom(row, arrivalsByEvent.get(asString(row.event_id, "event_id")) ?? []));
+  }
+
+  private async settledById(serviceId: string, eventId: string): Promise<PendingArrivalRecord | undefined> {
+    const rows = await this.rows(
+      `SELECT service_id, event_id, attempt_id, suid, expected_paths, observed_paths, first_observed_at, lag_bound_ms
+         FROM serialized_dcb_pending_settlements WHERE service_id = ? AND event_id = ?`,
+      serviceId,
+      eventId,
+    );
+    return rows[0] === undefined ? undefined : pendingFrom(rows[0]);
   }
 
   private async pendingById(serviceId: string, eventId: string): Promise<PendingArrivalRecord | undefined> {

@@ -141,6 +141,7 @@ describe("SDT-G31 meeting-room list auto-refresh", () => {
         serviceIdentityProvider: serviceIdentity,
         maximumSuid: scheduledLiveProjectionMaximumSuid(scan, safeLane?.frontierSuid),
         observer: options.liveProjectionPollObserver,
+        jobBudget: 4,
       });`;
     const outOfOrder = runtimeSource
       .replace(pollCall, "")

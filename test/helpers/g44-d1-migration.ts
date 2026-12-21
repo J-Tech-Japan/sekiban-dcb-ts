@@ -39,6 +39,8 @@ import g69MutationReceiptLabelMigration from "../../migrations/d1/g32/0019_g69_m
 import g69HotpathCostsMigration from "../../migrations/d1/g32/0020_g69_hotpath_costs.sql?raw";
 // @ts-expect-error Vite raw migration import.
 import g164TickLeaseMigration from "../../migrations/d1/g32/0023_completeness_tick_lease.sql?raw";
+// @ts-expect-error Vite raw migration import.
+import g178TickCursorMigration from "../../migrations/d1/g32/0025_scheduled_tick_cursors.sql?raw";
 
 function statements(database: D1Database, sql: string): D1PreparedStatement[] {
   return sql.replace(/^\s*--.*$/gm, "")
@@ -163,6 +165,12 @@ export async function applyG44D1Migration(database: D1Database): Promise<void> {
     "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'serialized_dcb_completeness_tick_lease'",
   ).first<{ name: string }>();
   if (tickLease === null) await applyG164TickLeaseMigration(database);
+  const tickCursors = await database.prepare(
+    "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'serialized_dcb_scheduled_tick_cursors'",
+  ).first<{ name: string }>();
+  if (tickCursors === null || tickCursors === undefined) {
+    await database.batch(statements(database, g178TickCursorMigration as string));
+  }
 }
 
 export async function applyG164TickLeaseMigration(database: D1Database): Promise<void> {
