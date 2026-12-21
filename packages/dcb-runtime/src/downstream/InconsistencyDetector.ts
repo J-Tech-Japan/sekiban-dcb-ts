@@ -24,6 +24,10 @@ function sortedUnique(values: readonly string[]): string[] {
   return [...new Set(values)].sort((left, right) => left.localeCompare(right));
 }
 
+function binaryCompare(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
 function missingPaths(pending: PendingArrivalRecord): string[] {
   const observed = new Set(pending.observedPaths);
   return pending.expectedPaths.filter((path) => !observed.has(path));
@@ -163,11 +167,11 @@ export class InconsistencyDetector {
   ): Promise<PendingArrivalRecord[]> {
     if (incomplete.length === 0 || budget <= 0) return [];
     const ordered = [...incomplete].sort((left, right) =>
-      left.serviceId.localeCompare(right.serviceId) || left.eventId.localeCompare(right.eventId));
+      binaryCompare(left.serviceId, right.serviceId) || binaryCompare(left.eventId, right.eventId));
     const cursor = serviceId === undefined ? undefined : await this.store.readStabilizeCursor?.(serviceId);
     const start = cursor === undefined
       ? 0
-      : ordered.findIndex((pending) => pending.eventId > cursor);
+      : ordered.findIndex((pending) => binaryCompare(pending.eventId, cursor) > 0);
     const offset = start < 0 ? 0 : start;
     const rotated = [...ordered.slice(offset), ...ordered.slice(0, offset)];
     return rotated.slice(0, budget);

@@ -286,6 +286,23 @@ describe("SDT-G178 scheduled tick cost", () => {
     expect((await store.listFindings("svc")).map((finding) => finding.classification)).toEqual(["MISSING_STABLE"]);
   });
 
+  it("pages mixed-case incomplete pending ids with binary cursor order", async () => {
+    const rows = [
+      ...Array.from({ length: 32 }, (_, index) =>
+        pending("svc", `B${String(index).padStart(2, "0")}`, ["room:a"], ["room:a", "room:b"])),
+      pending("svc", "a-last", ["room:a"], ["room:a", "room:b"]),
+    ];
+    const store = memoryStore({ pending: rows });
+    const detector = new InconsistencyDetector(store, { isExcludedAudited: async () => false });
+    const now = 1_000 + MIN_STABILITY_HORIZON_MS;
+    await detector.stabilize({ now: () => now }, "svc", { pendingBudget: 32 });
+    expect(new Set((await store.listFindings("svc")).map((finding) => finding.eventId)).size).toBe(32);
+    await detector.stabilize({ now: () => now }, "svc", { pendingBudget: 32 });
+    expect([...new Set((await store.listFindings("svc")).map((finding) => finding.eventId))].sort()).toEqual(
+      rows.map((row) => row.eventId).sort(),
+    );
+  });
+
   it("pages incomplete pending rows so later rows are examined on a later stabilize", async () => {
     const rows = Array.from({ length: 34 }, (_, index) =>
       pending("svc", `event-${String(index).padStart(2, "0")}`, ["room:a"], ["room:a", "room:b"]));
