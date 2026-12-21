@@ -141,6 +141,13 @@ export class InconsistencyDetector {
     path: string,
     observedAt: number,
   ): Promise<void> {
+    const current = await this.currentPending(pending.serviceId, pending.eventId);
+    if (current !== undefined && missingPaths(current).includes(path)) return;
+    if (current === undefined
+      && (this.store.isPendingSettled === undefined
+        || !(await this.store.isPendingSettled(pending.serviceId, pending.eventId)))) {
+      return;
+    }
     if (await this.store.hasFinding(pending.serviceId, pending.eventId, path, "MISSING_STABLE")
       && !(await this.store.hasFinding(pending.serviceId, pending.eventId, path, "RESOLVED_LATE"))) {
       await this.store.appendFinding(finding(pending, path, "RESOLVED_LATE", observedAt));

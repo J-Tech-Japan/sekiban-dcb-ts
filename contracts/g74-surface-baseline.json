@@ -70565,7 +70565,7 @@
             "mapped": false,
             "unknown": true,
             "any": false,
-            "never": true,
+            "never": false,
             "uniqueSymbol": false,
             "brand": false
           }
@@ -90096,5 +90096,5 @@
       "materializedViewId"
     ]
   },
-  "publicSurfaceHash": "f37d3339c4e0036e82b4349e97e2efa70ce00b86bd910945f0de142e153c1d20"
+  "publicSurfaceHash": "6cdf72d9f8309353036ef666e73cf9cf06f75136790206944526cb34401fb792"
 }

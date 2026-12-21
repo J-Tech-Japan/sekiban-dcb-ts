@@ -1187,4 +1187,80 @@ describe("SDT-G178 scheduled tick cost", () => {
     expect(result.observedPaths.sort()).toEqual(["room:a", "room:b"]);
     expect(await store.listPending(serviceId)).toEqual([]);
   });
+
+  it("does not resolve a disappeared pending row without settlement evidence", async () => {
+    const store = memoryStore({
+      pending: [pending("svc", "gone", ["room:a"], ["room:a", "room:b"])],
+    });
+    store.findings.push({
+      serviceId: "svc",
+      eventId: "gone",
+      path: "room:b",
+      classification: "MISSING_STABLE",
+      firstObservedAt: 1_000,
+      lagBoundMs: MIN_STABILITY_HORIZON_MS,
+      observedAt: 30_000,
+    });
+    store.pendingRows.delete("svc:gone");
+    const detector = new InconsistencyDetector(store, { isExcludedAudited: async () => false });
+    await detector.stabilize({ now: () => 40_000 }, "svc");
+    expect((await store.listFindings("svc", "gone"))
+      .filter((finding) => finding.classification === "RESOLVED_LATE")).toEqual([]);
+  });
+
+  it("keeps class-backed live-poll cursors on the original store receiver", async () => {
+    const tags = ["room:a", "room:b", "room:c", "room:d", "room:e"];
+    const events = tags.map((tag, index) => g32StoredEvent(g32Message({
+      serviceId: "svc",
+      tag,
+      eventId: g32EventId(`class-${index}`),
+      suid: g32Suid(`class-${index + 1}`),
+      eventTags: [tag],
+    })));
+    const inner = memoryStore({ events, tags });
+    class ClassStore {
+      #token = 1;
+      cursor: { tag: string; projector: string } | undefined;
+      constructor(private readonly delegate: typeof inner) {}
+      initialize() { return this.delegate.initialize(); }
+      readAllEvents(serviceId: string, since: string) { void this.#token; return this.delegate.readAllEvents(serviceId, since); }
+      readServiceHeadSuid(serviceId: string) { return this.delegate.readServiceHeadSuid!(serviceId); }
+      currentLagBound(serviceId: string) { return this.delegate.currentLagBound(serviceId); }
+      listProjectionTags(serviceId: string) { return this.delegate.listProjectionTags(serviceId); }
+      readProjectionCheckpoint(serviceId: string, projectionId: string) {
+        return this.delegate.readProjectionCheckpoint(serviceId, projectionId);
+      }
+      advanceProjectionCheckpoint(advance: ProjectionCheckpointAdvance) {
+        return this.delegate.advanceProjectionCheckpoint(advance);
+      }
+      projectionLag(serviceId: string, projectionId: string, tag: string) {
+        return this.delegate.projectionLag(serviceId, projectionId, tag);
+      }
+      appendDeliveryIncident(incident: Parameters<typeof inner.appendDeliveryIncident>[0]) {
+        return this.delegate.appendDeliveryIncident(incident);
+      }
+      async readLiveProjectionPollCursor() { void this.#token; return this.cursor; }
+      async writeLiveProjectionPollCursor(_serviceId: string, cursor: { tag: string; projector: string }) {
+        void this.#token;
+        this.cursor = cursor;
+      }
+    }
+    const store = new ClassStore(inner) as unknown as PipelineStore & { cursor?: { tag: string; projector: string } };
+    await pollLiveProjections({}, {
+      store,
+      serviceId: "svc",
+      registry,
+      clock: { now: () => Date.now() },
+      jobBudget: 4,
+    });
+    expect(store.cursor).toEqual({ tag: "room:d", projector: "RoomProjector" });
+    const second = await pollLiveProjections({}, {
+      store,
+      serviceId: "svc",
+      registry,
+      clock: { now: () => Date.now() },
+      jobBudget: 4,
+    });
+    expect(second.map((result) => result.tag)).toEqual(["room:e"]);
+  });
 });

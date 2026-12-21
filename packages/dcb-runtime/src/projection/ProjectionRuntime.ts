@@ -50,16 +50,22 @@ export const DEFAULT_LIVE_PROJECTION_JOB_BUDGET = 4;
 
 function withSharedSuffixReads(store: ProjectionStore): ProjectionStore {
   const cache = new Map<string, Promise<StoredEvent[]>>();
-  const wrapped = Object.create(store) as ProjectionStore;
-  wrapped.readAllEvents = (serviceId: string, since: string) => {
-    const key = `${serviceId}\0${since}`;
-    const existing = cache.get(key);
-    if (existing !== undefined) return existing;
-    const pending = store.readAllEvents(serviceId, since);
-    cache.set(key, pending);
-    return pending;
-  };
-  return wrapped;
+  return new Proxy(store, {
+    get(target, property) {
+      if (property === "readAllEvents") {
+        return (serviceId: string, since: string) => {
+          const key = `${serviceId}\0${since}`;
+          const existing = cache.get(key);
+          if (existing !== undefined) return existing;
+          const pending = target.readAllEvents(serviceId, since);
+          cache.set(key, pending);
+          return pending;
+        };
+      }
+      const value = Reflect.get(target, property, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
 }
 
 export interface ProjectedTagState {

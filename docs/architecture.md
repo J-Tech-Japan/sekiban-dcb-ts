@@ -174,8 +174,9 @@ late-resolution findings are written. Apply pipeline-D1
 These defaults bound one invocation; they are not a guaranteed ceiling
 under the 1,000-request limit observed in #381. Residual cost still grows
 with checkpoint reads for caught-up jobs, per-event checkpoint writes
-inside a selected job, suffix length, pending lists per stabilize,
-open missing-finding reconciliation, and settled-row cleanup.
+inside a selected job, suffix length, two pending lists per stabilize,
+Cosmos settlement-document queries during those lists, open
+missing-finding reconciliation, and settled-row cleanup.
 
 A new tag outside the retained cursor stays BLOCK until the full audit
 finishes, one tick for each budget-sized group of partitions. A Queue

@@ -40,7 +40,7 @@ export interface CosmosDocumentClient {
   read<T extends JsonObject>(container: string, id: string, partitionKey: string): Promise<CosmosDocumentRecord<T> | undefined>;
   create<T extends JsonObject>(container: string, document: T, partitionKey: string): Promise<CosmosDocumentRecord<T>>;
   replace<T extends JsonObject>(container: string, document: T, partitionKey: string, etag?: string): Promise<boolean>;
-  /** Optional fault-test seam; the adapter deliberately never calls it. */
+  /** Required for pending settlement cleanup; also usable as a fault-test seam. */
   delete?(container: string, id: string, partitionKey: string): Promise<boolean>;
   query<T extends JsonObject>(
     container: string,
