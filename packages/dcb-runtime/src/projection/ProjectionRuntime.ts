@@ -330,10 +330,10 @@ export class ProjectionRuntime {
     store: ProjectionStore,
     private readonly registry: ProjectorRegistry = DEPLOYED_PROJECTOR_REGISTRY,
   ) {
-    this.store = withSharedSuffixReads(store);
+    this.store = store;
   }
 
-  private readonly store: ProjectionStore;
+  private store: ProjectionStore;
 
   async catchUp(
     serviceId: string,
@@ -458,6 +458,38 @@ export class ProjectionRuntime {
   }
 
   async pollRegistered(
+    serviceId: string,
+    nowMs: number,
+    maximumSuid?: string | null,
+    closedPrefixSuid?: string | null,
+    closedPrefixCertificate?: ClosedPrefixCertificate,
+    requireClosedPrefixCertificate = false,
+    expectedServiceId?: string,
+    expectedAllocatorLineageId?: string,
+    safeViewCoverage?: SafeViewCoverageContext,
+    jobBudget?: number,
+  ): Promise<CatchUpResult[]> {
+    const uncached = this.store;
+    this.store = withSharedSuffixReads(uncached);
+    try {
+      return await this.pollRegisteredWithStore(
+        serviceId,
+        nowMs,
+        maximumSuid,
+        closedPrefixSuid,
+        closedPrefixCertificate,
+        requireClosedPrefixCertificate,
+        expectedServiceId,
+        expectedAllocatorLineageId,
+        safeViewCoverage,
+        jobBudget,
+      );
+    } finally {
+      this.store = uncached;
+    }
+  }
+
+  private async pollRegisteredWithStore(
     serviceId: string,
     nowMs: number,
     maximumSuid?: string | null,

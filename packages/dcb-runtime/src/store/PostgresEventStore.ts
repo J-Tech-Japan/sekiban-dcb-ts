@@ -850,14 +850,18 @@ export class PostgresEventStore implements EventStore, DetectorStore, Projection
     lagBoundMs: number,
   ): Promise<PendingArrivalRecord> {
     const sql = this.requireSql();
-    const settled = await this.settledById(message.serviceId, message.eventId);
-    if (settled !== undefined) {
-      if (settled.attemptId !== message.attemptId || settled.suid !== message.suid) {
-        throw new Error(`EventId ${message.eventId} has contradictory pending-arrival identity`);
-      }
-      return settled;
-    }
+    let settledReturn: PendingArrivalRecord | undefined;
     await sql.begin(async (transaction) => {
+      const settledRow = (await transaction.unsafe(
+        `SELECT service_id, event_id, attempt_id, suid, expected_paths, observed_paths, first_observed_at, lag_bound_ms
+           FROM serialized_dcb_pending_settlements
+          WHERE service_id = $1 AND event_id = $2`,
+        [message.serviceId, message.eventId],
+      ) as unknown as DbRow[])[0];
+      if (settledRow !== undefined) {
+        settledReturn = pendingFrom(settledRow);
+        return;
+      }
       const existing = (await transaction.unsafe(
         `SELECT service_id, event_id, attempt_id, suid, expected_paths, observed_paths, first_observed_at, lag_bound_ms
            FROM serialized_dcb_pending_arrivals
@@ -865,6 +869,16 @@ export class PostgresEventStore implements EventStore, DetectorStore, Projection
           FOR UPDATE`,
         [message.serviceId, message.eventId],
       ) as unknown as DbRow[])[0];
+      const settledAfterLock = (await transaction.unsafe(
+        `SELECT service_id, event_id, attempt_id, suid, expected_paths, observed_paths, first_observed_at, lag_bound_ms
+           FROM serialized_dcb_pending_settlements
+          WHERE service_id = $1 AND event_id = $2`,
+        [message.serviceId, message.eventId],
+      ) as unknown as DbRow[])[0];
+      if (settledAfterLock !== undefined) {
+        settledReturn = pendingFrom(settledAfterLock);
+        return;
+      }
       if (existing === undefined) {
         await transaction.unsafe(
           `INSERT INTO serialized_dcb_pending_arrivals
@@ -902,6 +916,23 @@ export class PostgresEventStore implements EventStore, DetectorStore, Projection
         );
       }
     });
+    if (settledReturn !== undefined) {
+      if (settledReturn.attemptId !== message.attemptId || settledReturn.suid !== message.suid) {
+        throw new Error(`EventId ${message.eventId} has contradictory pending-arrival identity`);
+      }
+      return settledReturn;
+    }
+    const settled = await this.settledById(message.serviceId, message.eventId);
+    if (settled !== undefined) {
+      if (settled.attemptId !== message.attemptId || settled.suid !== message.suid) {
+        throw new Error(`EventId ${message.eventId} has contradictory pending-arrival identity`);
+      }
+      await this.query(
+        `DELETE FROM serialized_dcb_pending_arrivals WHERE service_id = $1 AND event_id = $2`,
+        [message.serviceId, message.eventId],
+      );
+      return settled;
+    }
     const pending = await this.pendingById(message.serviceId, message.eventId);
     if (pending === undefined) {
       throw new Error("PostgreSQL pending record was not persisted");
@@ -927,29 +958,39 @@ export class PostgresEventStore implements EventStore, DetectorStore, Projection
   }
 
   async deletePending(serviceId: string, eventId: string): Promise<void> {
-    const pending = await this.pendingById(serviceId, eventId);
-    if (pending !== undefined) {
-      await this.query(
-        `INSERT INTO serialized_dcb_pending_settlements
-           (service_id, event_id, attempt_id, suid, expected_paths, observed_paths, first_observed_at, lag_bound_ms)
-         VALUES ($1, $2, $3, $4, $5::text::jsonb, $6::text::jsonb, $7, $8)
-         ON CONFLICT (service_id, event_id) DO NOTHING`,
-        [
-          pending.serviceId,
-          pending.eventId,
-          pending.attemptId,
-          pending.suid,
-          JSON.stringify(pending.expectedPaths),
-          JSON.stringify(pending.observedPaths),
-          pending.firstObservedAt,
-          pending.lagBoundMs,
-        ],
+    const sql = this.requireSql();
+    await sql.begin(async (transaction) => {
+      const pending = (await transaction.unsafe(
+        `SELECT service_id, event_id, attempt_id, suid, expected_paths, observed_paths, first_observed_at, lag_bound_ms
+           FROM serialized_dcb_pending_arrivals
+          WHERE service_id = $1 AND event_id = $2
+          FOR UPDATE`,
+        [serviceId, eventId],
+      ) as unknown as DbRow[])[0];
+      if (pending !== undefined) {
+        const record = pendingFrom(pending);
+        await transaction.unsafe(
+          `INSERT INTO serialized_dcb_pending_settlements
+             (service_id, event_id, attempt_id, suid, expected_paths, observed_paths, first_observed_at, lag_bound_ms)
+           VALUES ($1, $2, $3, $4, $5::text::jsonb, $6::text::jsonb, $7, $8)
+           ON CONFLICT (service_id, event_id) DO NOTHING`,
+          [
+            record.serviceId,
+            record.eventId,
+            record.attemptId,
+            record.suid,
+            JSON.stringify(record.expectedPaths),
+            JSON.stringify(record.observedPaths),
+            record.firstObservedAt,
+            record.lagBoundMs,
+          ],
+        );
+      }
+      await transaction.unsafe(
+        `DELETE FROM serialized_dcb_pending_arrivals WHERE service_id = $1 AND event_id = $2`,
+        [serviceId, eventId],
       );
-    }
-    await this.query(
-      `DELETE FROM serialized_dcb_pending_arrivals WHERE service_id = $1 AND event_id = $2`,
-      [serviceId, eventId],
-    );
+    });
   }
 
   async readStabilizeCursor(serviceId: string): Promise<string | undefined> {

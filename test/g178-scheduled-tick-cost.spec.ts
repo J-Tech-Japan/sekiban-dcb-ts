@@ -1,13 +1,16 @@
-import { env } from "cloudflare:test";
+import { createExecutionContext, createScheduledController, env } from "cloudflare:test";
 import { beforeAll, describe, expect, it } from "vitest";
 // @ts-expect-error Vite raw asset import
 import migration from "../migrations/d1/g32/0001_dcb_events.sql?raw";
+import { createCloudflareOnlyRuntimeWorker, type CloudflareOnlyEnv } from "../packages/dcb-runtime/src/cloudflare";
 import { D1EventStore } from "../packages/dcb-runtime/src/d1";
+import { createRuntimeWorker, type Env as PortableEnv } from "../packages/dcb-runtime/src/index";
 import { InconsistencyDetector, MIN_STABILITY_HORIZON_MS } from "../packages/dcb-runtime/src/downstream/InconsistencyDetector";
 import type { DownstreamOutboxMessage } from "../packages/dcb-runtime/src/downstream/types";
 import { pollLiveProjections } from "../packages/dcb-runtime/src/projection/LiveProjectionWorker";
 import { ProjectionRuntime } from "../packages/dcb-runtime/src/projection/ProjectionRuntime";
 import { ProjectorRegistry, type ProjectionEvent, type TagStateProjector } from "../packages/dcb-runtime/src/projection/ProjectorRegistry";
+import { PostgresEventStore } from "../packages/dcb-runtime/src/store/PostgresEventStore";
 import type {
   InconsistencyFinding,
   PendingArrivalRecord,
@@ -49,8 +52,8 @@ function memoryStore(input: {
   findings: InconsistencyFinding[];
   failLate: boolean;
 } {
-  const events = [...(input.events ?? [])];
-  const tags = [...(input.tags ?? [])];
+  const events = input.events ?? [];
+  const tags = input.tags ?? [];
   const checkpoints = new Map<string, ProjectionCheckpoint>();
   const pendingRows = new Map((input.pending ?? []).map((row) => [`${row.serviceId}:${row.eventId}`, row]));
   const settled = new Map<string, PendingArrivalRecord>();
@@ -484,23 +487,234 @@ describe("SDT-G178 scheduled tick cost", () => {
     expect(arrivalQueries.length).toBeLessThan(events.length);
   });
 
-  it("keeps a 26-event one-projector poll well below unbounded per-job suffix rereads", async () => {
-    const tag = "room:one";
-    const events = Array.from({ length: 26 }, (_, index) => g32StoredEvent(g32Message({
+  it("keeps a 26-job scheduled poll well below unbounded per-job suffix rereads", async () => {
+    const tags = Array.from({ length: 26 }, (_, index) => `room:t${String(index).padStart(2, "0")}`);
+    const events = tags.map((tag, index) => g32StoredEvent(g32Message({
       serviceId: "svc",
       tag,
       eventId: g32EventId(`cost-${index}`),
       suid: g32Suid(`cost-${index + 1}`),
       eventTags: [tag],
     })));
-    const store = memoryStore({ events, tags: [tag] });
-    await pollLiveProjections({}, {
-      store,
+    const unbounded = memoryStore({ events: [...events], tags: [...tags] });
+    const unboundedResults = await pollLiveProjections({}, {
+      store: unbounded,
+      serviceId: "svc",
+      registry,
+      clock: { now: () => Date.now() },
+    });
+    const bounded = memoryStore({ events: [...events], tags: [...tags] });
+    const boundedResults = await pollLiveProjections({}, {
+      store: bounded,
       serviceId: "svc",
       registry,
       clock: { now: () => Date.now() },
       jobBudget: 4,
     });
-    expect(store.suffixReads.length).toBeLessThan(26);
+    expect(unboundedResults).toHaveLength(26);
+    expect(boundedResults).toHaveLength(4);
+    expect(bounded.suffixReads.length).toBeLessThan(unboundedResults.length);
+    expect(bounded.suffixReads.length).toBeLessThan(26);
+  });
+
+  it("does not reuse a suffix cache across polls on one ProjectionRuntime", async () => {
+    const events: StoredEvent[] = [];
+    const store = memoryStore({ events, tags: ["room:a"] });
+    const runtime = new ProjectionRuntime(store, registry);
+    await runtime.pollRegistered("svc", Date.now());
+    events.push(g32StoredEvent(g32Message({
+      serviceId: "svc",
+      tag: "room:a",
+      eventId: g32EventId("later"),
+      suid: g32Suid("later"),
+      eventTags: ["room:a"],
+    })));
+    const second = await runtime.pollRegistered("svc", Date.now());
+    expect(second[0]?.advancedSourceEvents).toBe(1);
+    expect(second[0]?.checkpoint?.lastSuid).toBe(events[0]!.suid);
+  });
+
+  it("does not leave an unresolved MISSING_STABLE after concurrent settlement", async () => {
+    const store = memoryStore({
+      pending: [pending("svc", "race", ["room:a"], ["room:a", "room:b"])],
+    });
+    const detector = new InconsistencyDetector(store, { isExcludedAudited: async () => false });
+    let release!: () => void;
+    const blocked = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let firstList = true;
+    const originalList = store.listPending.bind(store);
+    store.listPending = async (serviceId?: string) => {
+      const snapshot = await originalList(serviceId);
+      if (firstList) {
+        firstList = false;
+        await blocked;
+      }
+      return snapshot;
+    };
+    const stale = detector.stabilize({ now: () => 1_000 + MIN_STABILITY_HORIZON_MS }, "svc");
+    await Promise.resolve();
+    const current = store.pendingRows.get("svc:race");
+    expect(current).toBeDefined();
+    store.pendingRows.set("svc:race", { ...current!, observedPaths: ["room:a", "room:b"] });
+    await detector.stabilize({ now: () => 1_000 + MIN_STABILITY_HORIZON_MS }, "svc");
+    release();
+    await stale;
+    expect(await originalList("svc")).toEqual([]);
+    const findings = await store.listFindings("svc", "race");
+    const missing = findings.filter((finding) => finding.classification === "MISSING_STABLE");
+    for (const finding of missing) {
+      expect(findings.some((item) =>
+        item.path === finding.path && item.classification === "RESOLVED_LATE")).toBe(true);
+    }
+  });
+
+  it("does not resurrect a settled D1 pending row when a duplicate races settlement", async () => {
+    const serviceId = `g178-race-${crypto.randomUUID()}`;
+    const tags = ["room:a", "room:b"];
+    const first = withG44FixtureFacts(g32Message({
+      serviceId,
+      tag: tags[0]!,
+      eventId: g32EventId(`${serviceId}-dup`),
+      suid: g32Suid(`${serviceId}-dup`),
+      eventTags: tags,
+      allocatorLineageId: "g178-lineage",
+    }));
+    const plain = new D1EventStore(database());
+    await plain.initialize();
+    const observer = new InconsistencyDetector(plain, { isExcludedAudited: async () => false });
+    await observer.observe(first, 1_000, 0);
+    await observer.observe({ ...first, tag: tags[1]! }, 1_100, 0);
+    let raced = false;
+    const racing = new D1EventStore(database(), {
+      beforeBatch: async (operation, statements) => {
+        if (operation === "upsertPending" && !raced) {
+          raced = true;
+          const settler = new D1EventStore(database());
+          await settler.initialize();
+          await new InconsistencyDetector(settler, { isExcludedAudited: async () => false })
+            .stabilize({ now: () => 1_200 }, serviceId);
+        }
+        return statements;
+      },
+    });
+    await racing.initialize();
+    await racing.upsertPending(first, 50_000, MIN_STABILITY_HORIZON_MS);
+    expect(await plain.listPending(serviceId)).toEqual([]);
+    await observer.stabilize({ now: () => 50_000 + MIN_STABILITY_HORIZON_MS }, serviceId);
+    expect((await plain.listFindings(serviceId, first.eventId))
+      .filter((finding) => finding.classification === "MISSING_STABLE")).toEqual([]);
+  });
+
+  it("does not issue one arrival query per event on Postgres readAllEvents", async () => {
+    const url = (env as unknown as { POSTGRES_URL?: string }).POSTGRES_URL;
+    if (url === undefined || url.length === 0) throw new Error("POSTGRES_URL is required");
+    const store = new PostgresEventStore(url);
+    await store.initialize();
+    const serviceId = `g178-pg-${crypto.randomUUID()}`.slice(0, 64);
+    for (let index = 0; index < 5; index += 1) {
+      const tag = `room:pg${index}`;
+      await store.recordDelivery(withG44FixtureFacts(g32Message({
+        serviceId,
+        tag,
+        eventId: g32EventId(`${serviceId}-${index}`),
+        suid: g32Suid(`${serviceId}-${index}`),
+        eventTags: [tag],
+        allocatorLineageId: "g178-lineage",
+      })), 2_000 + index);
+    }
+    const queries: string[] = [];
+    const internal = store as unknown as {
+      query: (statement: string, parameters?: unknown[]) => Promise<unknown>;
+    };
+    const original = internal.query.bind(store);
+    internal.query = async (statement, parameters) => {
+      queries.push(statement);
+      return original(statement, parameters);
+    };
+    const events = await store.readAllEvents(serviceId, "");
+    expect(events).toHaveLength(5);
+    const arrivalQueries = queries.filter((sql) => sql.includes("serialized_dcb_event_arrivals"));
+    expect(arrivalQueries.length).toBe(1);
+    expect(arrivalQueries.length).toBeLessThan(events.length);
+  });
+
+  it("applies default scheduled budgets on the Cloudflare and portable handlers", async () => {
+    const tags = ["room:a", "room:b", "room:c", "room:d", "room:e", "room:f"];
+    const d1Service = `g178-cf-${crypto.randomUUID()}`;
+    const d1 = new D1EventStore(database());
+    await d1.initialize();
+    for (const [index, tag] of tags.entries()) {
+      await d1.recordDelivery(withG44FixtureFacts(g32Message({
+        serviceId: d1Service,
+        tag,
+        eventId: g32EventId(`${d1Service}-${index}`),
+        suid: g32Suid(`${d1Service}-${index + 1}`),
+        eventTags: [tag],
+        allocatorLineageId: "g178-lineage",
+      })), 2_000 + index);
+    }
+    const frontier = g32Suid(`${d1Service}-6`);
+    await database().prepare(
+      `INSERT INTO serialized_dcb_completeness_scanner_health
+         (service_id, scanner_version, status, cursor_json, last_full_scan_at, updated_at)
+       VALUES (?, ?, 'HEALTHY', ?, ?, ?)
+       ON CONFLICT (service_id) DO UPDATE SET status = excluded.status,
+         cursor_json = excluded.cursor_json, last_full_scan_at = excluded.last_full_scan_at,
+         updated_at = excluded.updated_at`,
+    ).bind(
+      d1Service,
+      "g178",
+      JSON.stringify({ schema: "sdt-g58-settled-frontier/v1", snapshots: [], frontierSuid: frontier }),
+      Date.now(),
+      Date.now(),
+    ).run();
+    const cloudflare = createCloudflareOnlyRuntimeWorker();
+    await cloudflare.scheduled!(
+      createScheduledController(),
+      { D1: database(), SDT_SERVICE_ID: d1Service } as CloudflareOnlyEnv,
+      createExecutionContext(),
+    );
+    const d1Advanced = await database().prepare(
+      `SELECT COUNT(*) AS n FROM serialized_dcb_projection_checkpoints WHERE service_id = ? AND last_suid != ''`,
+    ).bind(d1Service).first<{ n: number }>();
+    expect(d1Advanced?.n ?? 0).toBeGreaterThan(0);
+    expect(d1Advanced?.n ?? 0).toBeLessThanOrEqual(4);
+
+    const url = (env as unknown as PortableEnv).POSTGRES_URL;
+    if (url === undefined || url.length === 0) throw new Error("POSTGRES_URL is required");
+    const postgres = new PostgresEventStore(url);
+    await postgres.initialize();
+    const pgService = `g178p-${crypto.randomUUID()}`.slice(0, 64);
+    for (const [index, tag] of tags.entries()) {
+      await postgres.recordDelivery(withG44FixtureFacts(g32Message({
+        serviceId: pgService,
+        tag,
+        eventId: g32EventId(`${pgService}-${index}`),
+        suid: g32Suid(`${pgService}-${index + 1}`),
+        eventTags: [tag],
+        allocatorLineageId: "g178-lineage",
+      })), 2_000 + index);
+    }
+    const portable = createRuntimeWorker();
+    await portable.scheduled!(
+      createScheduledController(),
+      { POSTGRES_URL: url, SDT_SERVICE_ID: pgService } as PortableEnv,
+      createExecutionContext(),
+    );
+    const pgAdvanced = await postgres.listProjectionTags(pgService);
+    expect(pgAdvanced).toHaveLength(6);
+    const checkpoints = [];
+    for (const tag of tags) {
+      const [tagGroup, tagContent] = tag.split(":");
+      const checkpoint = await postgres.readProjectionCheckpoint(
+        pgService,
+        `tag-state:${tagGroup}:${tagContent}:test-projector`,
+      );
+      if (checkpoint?.lastSuid) checkpoints.push(checkpoint);
+    }
+    expect(checkpoints.length).toBeGreaterThan(0);
+    expect(checkpoints.length).toBeLessThanOrEqual(4);
   });
 });

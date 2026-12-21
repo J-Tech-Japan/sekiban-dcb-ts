@@ -1201,7 +1201,11 @@ export class D1EventStore implements EventStore, DetectorStore, ProjectionStore,
       this.database.prepare(
         `INSERT INTO serialized_dcb_pending_arrivals
            (service_id, event_id, attempt_id, suid, expected_paths, observed_paths, first_observed_at, lag_bound_ms)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         SELECT ?, ?, ?, ?, ?, ?, ?, ?
+          WHERE NOT EXISTS (
+            SELECT 1 FROM serialized_dcb_pending_settlements
+             WHERE service_id = ? AND event_id = ?
+          )
          ON CONFLICT (service_id, event_id) DO NOTHING`,
       ).bind(
         message.serviceId,
@@ -1212,6 +1216,8 @@ export class D1EventStore implements EventStore, DetectorStore, ProjectionStore,
         observedJson,
         firstObservedAt,
         lagBoundMs,
+        message.serviceId,
+        message.eventId,
       ),
       // JSON1 performs the set union inside the atomic UPDATE. There is no
       // TypeScript read/merge/write window under concurrent deliveries.
@@ -1235,7 +1241,11 @@ export class D1EventStore implements EventStore, DetectorStore, ProjectionStore,
                 ), '[]'),
                 lag_bound_ms = MAX(lag_bound_ms, ?)
           WHERE service_id = ? AND event_id = ? AND attempt_id = ?
-            AND suid COLLATE BINARY = ? COLLATE BINARY`,
+            AND suid COLLATE BINARY = ? COLLATE BINARY
+            AND NOT EXISTS (
+              SELECT 1 FROM serialized_dcb_pending_settlements
+               WHERE service_id = pending.service_id AND event_id = pending.event_id
+            )`,
       ).bind(
         expectedJson,
         observedJson,
@@ -1247,6 +1257,16 @@ export class D1EventStore implements EventStore, DetectorStore, ProjectionStore,
       ),
     ];
     await this.batch("upsertPending", statements);
+    const settledAfter = await this.settledById(message.serviceId, message.eventId);
+    if (settledAfter !== undefined) {
+      if (settledAfter.attemptId !== message.attemptId || settledAfter.suid !== message.suid) {
+        throw new D1IdentityConflictError(`EventId ${message.eventId} has contradictory pending-arrival identity`);
+      }
+      await this.database.prepare(
+        `DELETE FROM serialized_dcb_pending_arrivals WHERE service_id = ? AND event_id = ?`,
+      ).bind(message.serviceId, message.eventId).run();
+      return settledAfter;
+    }
     const pending = await this.pendingById(message.serviceId, message.eventId);
     if (pending === undefined) throw new Error("D1 pending arrival was not persisted");
     if (pending.attemptId !== message.attemptId || pending.suid !== message.suid) {
@@ -1275,27 +1295,19 @@ export class D1EventStore implements EventStore, DetectorStore, ProjectionStore,
 
   async deletePending(serviceId: string, eventId: string): Promise<void> {
     this.ready();
-    const pending = await this.pendingById(serviceId, eventId);
-    if (pending !== undefined) {
-      await this.database.prepare(
+    await this.database.batch([
+      this.database.prepare(
         `INSERT INTO serialized_dcb_pending_settlements
            (service_id, event_id, attempt_id, suid, expected_paths, observed_paths, first_observed_at, lag_bound_ms)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         SELECT service_id, event_id, attempt_id, suid, expected_paths, observed_paths, first_observed_at, lag_bound_ms
+           FROM serialized_dcb_pending_arrivals
+          WHERE service_id = ? AND event_id = ?
          ON CONFLICT (service_id, event_id) DO NOTHING`,
-      ).bind(
-        pending.serviceId,
-        pending.eventId,
-        pending.attemptId,
-        pending.suid,
-        jsonArray(pending.expectedPaths),
-        jsonArray(pending.observedPaths),
-        pending.firstObservedAt,
-        pending.lagBoundMs,
-      ).run();
-    }
-    await this.database.prepare(
-      `DELETE FROM serialized_dcb_pending_arrivals WHERE service_id = ? AND event_id = ?`,
-    ).bind(serviceId, eventId).run();
+      ).bind(serviceId, eventId),
+      this.database.prepare(
+        `DELETE FROM serialized_dcb_pending_arrivals WHERE service_id = ? AND event_id = ?`,
+      ).bind(serviceId, eventId),
+    ]);
   }
 
   async readStabilizeCursor(serviceId: string): Promise<string | undefined> {

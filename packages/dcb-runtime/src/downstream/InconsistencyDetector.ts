@@ -74,12 +74,11 @@ export class InconsistencyDetector {
   ): Promise<void> {
     const now = clock.now();
     const listed = await this.store.listPending(serviceId);
+    await this.resolveOrphanMissingFindings(listed, serviceId, now);
     const incomplete: PendingArrivalRecord[] = [];
     for (const pending of listed) {
       if (missingPaths(pending).length === 0) {
-        const excluded = await this.classifyKnownExclusions(pending, now);
-        await this.resolveLateArrivals(pending, now, excluded);
-        await this.store.deletePending?.(pending.serviceId, pending.eventId);
+        await this.settleFullyObserved(pending, now);
         continue;
       }
       incomplete.push(pending);
@@ -89,20 +88,71 @@ export class InconsistencyDetector {
       ? incomplete
       : await this.pageIncomplete(incomplete, serviceId, budget);
     for (const pending of page) {
-      const excluded = await this.classifyKnownExclusions(pending, now);
-      const missing = missingPaths(pending);
+      const current = await this.currentPending(pending.serviceId, pending.eventId);
+      if (current === undefined) continue;
+      if (missingPaths(current).length === 0) {
+        await this.settleFullyObserved(current, now);
+        continue;
+      }
+      const excluded = await this.classifyKnownExclusions(current, now);
+      const missing = missingPaths(current);
       if (missing.length === 0) continue;
-      if (now < pending.firstObservedAt + Math.max(MIN_STABILITY_HORIZON_MS, pending.lagBoundMs)) {
+      if (now < current.firstObservedAt + Math.max(MIN_STABILITY_HORIZON_MS, current.lagBoundMs)) {
         continue;
       }
       for (const path of missing) {
-        if (!excluded.has(path)) {
-          await this.store.appendFinding(finding(pending, path, "MISSING_STABLE", now));
+        if (excluded.has(path)) continue;
+        const latest = await this.currentPending(current.serviceId, current.eventId);
+        if (latest === undefined || !missingPaths(latest).includes(path)) {
+          await this.resolveMissingIfObserved(current, path, now);
+          continue;
+        }
+        await this.store.appendFinding(finding(latest, path, "MISSING_STABLE", now));
+        const after = await this.currentPending(current.serviceId, current.eventId);
+        if (after === undefined || !missingPaths(after).includes(path)) {
+          await this.resolveMissingIfObserved(latest, path, now);
         }
       }
     }
     if (budget !== undefined && page.length > 0 && serviceId !== undefined) {
       await this.store.writeStabilizeCursor?.(serviceId, page[page.length - 1]!.eventId);
+    }
+    await this.resolveOrphanMissingFindings(await this.store.listPending(serviceId), serviceId, now);
+  }
+
+  private async currentPending(serviceId: string, eventId: string): Promise<PendingArrivalRecord | undefined> {
+    return (await this.store.listPending(serviceId)).find((row) => row.eventId === eventId);
+  }
+
+  private async settleFullyObserved(pending: PendingArrivalRecord, now: number): Promise<void> {
+    const excluded = await this.classifyKnownExclusions(pending, now);
+    await this.resolveLateArrivals(pending, now, excluded);
+    await this.store.deletePending?.(pending.serviceId, pending.eventId);
+    await this.resolveLateArrivals(pending, now, excluded);
+  }
+
+  private async resolveMissingIfObserved(
+    pending: PendingArrivalRecord,
+    path: string,
+    observedAt: number,
+  ): Promise<void> {
+    if (await this.store.hasFinding(pending.serviceId, pending.eventId, path, "MISSING_STABLE")
+      && !(await this.store.hasFinding(pending.serviceId, pending.eventId, path, "RESOLVED_LATE"))) {
+      await this.store.appendFinding(finding(pending, path, "RESOLVED_LATE", observedAt));
+    }
+  }
+
+  private async resolveOrphanMissingFindings(
+    listed: readonly PendingArrivalRecord[],
+    serviceId: string | undefined,
+    observedAt: number,
+  ): Promise<void> {
+    const pendingKeys = new Set(listed.map((row) => `${row.serviceId}:${row.eventId}`));
+    for (const item of await this.store.listFindings(serviceId)) {
+      if (item.classification !== "MISSING_STABLE") continue;
+      if (pendingKeys.has(`${item.serviceId}:${item.eventId}`)) continue;
+      if (await this.store.hasFinding(item.serviceId, item.eventId, item.path, "RESOLVED_LATE")) continue;
+      await this.store.appendFinding({ ...item, classification: "RESOLVED_LATE", observedAt });
     }
   }
 

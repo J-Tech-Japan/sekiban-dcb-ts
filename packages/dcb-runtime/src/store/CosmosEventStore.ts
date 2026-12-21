@@ -268,6 +268,33 @@ function pendingFrom(document: JsonObject): PendingArrivalRecord {
   };
 }
 
+async function settledPending(
+  client: CosmosDocumentClient,
+  container: string,
+  serviceId: string,
+  eventId: string,
+): Promise<PendingArrivalRecord | undefined> {
+  const settled = await client.read<PendingDocument>(container, safeId("settled", eventId), serviceId);
+  return settled === undefined ? undefined : pendingFrom(settled.document);
+}
+
+async function pendingOrSettled(
+  client: CosmosDocumentClient,
+  container: string,
+  message: DownstreamOutboxMessage,
+  pending: PendingArrivalRecord,
+): Promise<PendingArrivalRecord> {
+  const settled = await settledPending(client, container, message.serviceId, message.eventId);
+  if (settled === undefined) return pending;
+  if (settled.attemptId !== message.attemptId || settled.suid !== message.suid) {
+    throw new Error(`EventId ${message.eventId} has contradictory pending-arrival identity`);
+  }
+  if (client.delete !== undefined) {
+    await client.delete(container, safeId(message.eventId), message.serviceId);
+  }
+  return settled;
+}
+
 function findingFrom(document: JsonObject): InconsistencyFinding {
   const classification = asString(document.classification, "classification");
   if (classification !== "MISSING_STABLE" && classification !== "EXCLUDED_AUDITED" && classification !== "RESOLVED_LATE") {
@@ -900,17 +927,12 @@ export class CosmosEventStore implements EventStore, DetectorStore, ProjectionSt
 
   async upsertPending(message: DownstreamOutboxMessage, firstObservedAt: number, lagBoundMs: number): Promise<PendingArrivalRecord> {
     this.ready();
-    const settled = await this.client.read<PendingDocument>(
-      this.containers.pendingArrivals,
-      safeId("settled", message.eventId),
-      message.serviceId,
-    );
+    const settled = await settledPending(this.client, this.containers.pendingArrivals, message.serviceId, message.eventId);
     if (settled !== undefined) {
-      const pending = pendingFrom(settled.document);
-      if (pending.attemptId !== message.attemptId || pending.suid !== message.suid) {
+      if (settled.attemptId !== message.attemptId || settled.suid !== message.suid) {
         throw new Error(`EventId ${message.eventId} has contradictory pending-arrival identity`);
       }
-      return pending;
+      return settled;
     }
     const id = safeId(message.eventId);
     for (let attempt = 0; attempt < 8; attempt += 1) {
@@ -930,7 +952,7 @@ export class CosmosEventStore implements EventStore, DetectorStore, ProjectionSt
         await this.beforeWrite?.("pending");
         try {
           await this.client.create(this.containers.pendingArrivals, document, message.serviceId);
-          return pendingFrom(document);
+          return await pendingOrSettled(this.client, this.containers.pendingArrivals, message, pendingFrom(document));
         } catch (error) {
           if (isStatus(error, 409)) continue;
           throw error;
@@ -948,7 +970,7 @@ export class CosmosEventStore implements EventStore, DetectorStore, ProjectionSt
       };
       await this.beforeWrite?.("pending");
       if (await this.client.replace(this.containers.pendingArrivals, document, message.serviceId, existing.etag)) {
-        return pendingFrom(document);
+        return await pendingOrSettled(this.client, this.containers.pendingArrivals, message, pendingFrom(document));
       }
     }
     throw new Error("Cosmos pending-arrival CAS did not converge");
@@ -956,9 +978,12 @@ export class CosmosEventStore implements EventStore, DetectorStore, ProjectionSt
 
   async listPending(serviceId?: string): Promise<PendingArrivalRecord[]> {
     this.ready();
+    const pendingOnly = "(NOT IS_DEFINED(c.kind) OR c.kind = \"pending\")";
     const rows = await this.client.query<PendingDocument>(
       this.containers.pendingArrivals,
-      serviceId === undefined ? "SELECT * FROM c" : "SELECT * FROM c WHERE c.serviceId = @serviceId",
+      serviceId === undefined
+        ? `SELECT * FROM c WHERE ${pendingOnly}`
+        : `SELECT * FROM c WHERE c.serviceId = @serviceId AND ${pendingOnly}`,
       serviceId === undefined ? [] : [{ name: "@serviceId", value: serviceId }],
       serviceId,
     );
@@ -985,11 +1010,15 @@ export class CosmosEventStore implements EventStore, DetectorStore, ProjectionSt
         if (!isStatus(error, 409)) throw error;
       }
     }
-    if (this.client.delete !== undefined) {
-      await this.client.delete(this.containers.pendingArrivals, id, serviceId);
-      return;
+    if (this.client.delete === undefined) {
+      throw new Error("Cosmos pending delete requires a document client that implements delete");
     }
-    throw new Error("Cosmos pending delete requires a document client that implements delete");
+    await this.client.delete(this.containers.pendingArrivals, id, serviceId);
+    const leftover = await this.client.read<PendingDocument>(this.containers.pendingArrivals, id, serviceId);
+    const settled = await settledPending(this.client, this.containers.pendingArrivals, serviceId, eventId);
+    if (leftover !== undefined && settled !== undefined) {
+      await this.client.delete(this.containers.pendingArrivals, id, serviceId);
+    }
   }
 
   async readStabilizeCursor(serviceId: string): Promise<string | undefined> {

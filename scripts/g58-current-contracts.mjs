@@ -138,7 +138,8 @@ function assertSourceContracts(sources) {
 
   contains(live, "maximumSuid?: string | null;", "live-poll maximum frontier option");
   contains(live, "{ maximumSuid: options.maximumSuid },", "single-tag maximum frontier propagation");
-  contains(live, "const results = await runtime.pollRegistered(serviceId, attemptedAt, options.maximumSuid);", "registered maximum frontier propagation");
+  contains(live, "const results = await runtime.pollRegistered(", "registered maximum frontier propagation");
+  contains(live, "options.maximumSuid,", "registered maximum frontier argument");
   contains(live, "await notifyObserver(options.observer, \"onAttempt\", { env, serviceId, projectorIds, attemptedAt });", "attempt lifecycle");
   contains(live, "await notifyOutcomes(options.observer, serviceId, projectorIds, attemptedAt, results, options.maximumSuid, env);", "successful outcome lifecycle");
   contains(live, "await notifyOutcomes(options.observer, serviceId, projectorIds, attemptedAt, [], options.maximumSuid, env, error);", "throwing outcome lifecycle");
@@ -151,7 +152,7 @@ function assertSourceContracts(sources) {
   contains(projection, "export const MAX_LIVE_PROJECTION_CONCURRENCY = 8;", "bounded live-poll width");
   contains(projection, "const jobs: Array<{ readonly tag: string; readonly projector: string }> = [];", "live-poll job list");
   contains(projection, "const worker = async (): Promise<void> => {", "bounded live-poll worker");
-  contains(projection, "const workerCount = Math.min(MAX_LIVE_PROJECTION_CONCURRENCY, jobs.length);", "bounded live-poll worker count");
+  contains(projection, "const workerCount = Math.min(MAX_LIVE_PROJECTION_CONCURRENCY, selected.length);", "bounded live-poll worker count");
   contains(projection, "await Promise.all(Array.from({ length: workerCount }, () => worker()));", "parallel live-poll pool");
   contains(projection, "results[index] = await this.catchUp", "stable live-poll result placement");
   contains(projection, "readonly projectorId: string;", "projector identity result");

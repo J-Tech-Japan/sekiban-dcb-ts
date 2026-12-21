@@ -90,7 +90,8 @@ export function checkG75Sources(sources = sourceMap()) {
     "await runtime.catchUp(serviceId, parsed.value, Date.now());",
   ], "non-advancing diagnostic caller");
   requireContains(files.index, [
-    "await pollLiveProjections(env, { registry: composition.projectors, storeProvider, serviceIdentityProvider: serviceIdentity });",
+    "await pollLiveProjections(env, {",
+    "jobBudget: 4,",
   ], "ordinary scheduled caller");
   requireContains(files.test, [
     "unmarked direct catchUp and pollRegistered ignore absent, null, and malformed certificate fields",
