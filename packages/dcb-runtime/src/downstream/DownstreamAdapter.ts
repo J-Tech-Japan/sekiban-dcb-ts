@@ -437,16 +437,19 @@ export async function handleDownstreamQueue(
 }
 
 /** A scheduled/operator invocation can evaluate a stable pending record without new traffic. */
+export const DEFAULT_STABILIZE_PENDING_BUDGET = 32;
+
 export async function stabilizeDownstream(
   env: DownstreamAdapterEnv,
   options: AdapterOptions = {},
   serviceId?: string,
   serviceIdentityProvider?: ServiceIdentityProvider,
+  stabilizeOptions: { readonly pendingBudget?: number } = {},
 ): Promise<void> {
   await admitBootstrapRoute(env, serviceId ?? requireServiceIdentity(serviceIdentityProvider ?? envServiceIdentity(env)), "scheduled");
   await withStore(env, options, async (store, clock) => {
     const detector = new InconsistencyDetector(store, new BindingExclusionLedgerClient(env.REPAIR_EXCLUSION_LOOKUP));
-    await detector.stabilize(clock, serviceId);
+    await detector.stabilize(clock, serviceId, stabilizeOptions);
   });
 }
 

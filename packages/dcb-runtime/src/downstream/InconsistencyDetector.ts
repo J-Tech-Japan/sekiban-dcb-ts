@@ -67,15 +67,31 @@ export class InconsistencyDetector {
     await this.resolveLateArrivals(pending, arrivedAt, excluded);
   }
 
-  async stabilize(clock: PipelineClock, serviceId?: string): Promise<void> {
+  async stabilize(
+    clock: PipelineClock,
+    serviceId?: string,
+    options: { readonly pendingBudget?: number } = {},
+  ): Promise<void> {
     const now = clock.now();
-    for (const pending of await this.store.listPending(serviceId)) {
-      const excluded = await this.classifyKnownExclusions(pending, now);
-      const missing = missingPaths(pending);
-      if (missing.length === 0) {
+    const listed = await this.store.listPending(serviceId);
+    const incomplete: PendingArrivalRecord[] = [];
+    for (const pending of listed) {
+      if (missingPaths(pending).length === 0) {
+        const excluded = await this.classifyKnownExclusions(pending, now);
         await this.resolveLateArrivals(pending, now, excluded);
+        await this.store.deletePending?.(pending.serviceId, pending.eventId);
         continue;
       }
+      incomplete.push(pending);
+    }
+    const budget = options.pendingBudget;
+    const page = budget === undefined
+      ? incomplete
+      : await this.pageIncomplete(incomplete, serviceId, budget);
+    for (const pending of page) {
+      const excluded = await this.classifyKnownExclusions(pending, now);
+      const missing = missingPaths(pending);
+      if (missing.length === 0) continue;
       if (now < pending.firstObservedAt + Math.max(MIN_STABILITY_HORIZON_MS, pending.lagBoundMs)) {
         continue;
       }
@@ -85,6 +101,26 @@ export class InconsistencyDetector {
         }
       }
     }
+    if (budget !== undefined && page.length > 0 && serviceId !== undefined) {
+      await this.store.writeStabilizeCursor?.(serviceId, page[page.length - 1]!.eventId);
+    }
+  }
+
+  private async pageIncomplete(
+    incomplete: readonly PendingArrivalRecord[],
+    serviceId: string | undefined,
+    budget: number,
+  ): Promise<PendingArrivalRecord[]> {
+    if (incomplete.length === 0 || budget <= 0) return [];
+    const ordered = [...incomplete].sort((left, right) =>
+      left.serviceId.localeCompare(right.serviceId) || left.eventId.localeCompare(right.eventId));
+    const cursor = serviceId === undefined ? undefined : await this.store.readStabilizeCursor?.(serviceId);
+    const start = cursor === undefined
+      ? 0
+      : ordered.findIndex((pending) => pending.eventId > cursor);
+    const offset = start < 0 ? 0 : start;
+    const rotated = [...ordered.slice(offset), ...ordered.slice(0, offset)];
+    return rotated.slice(0, budget);
   }
 
   private async classifyKnownExclusions(pending: PendingArrivalRecord, observedAt: number): Promise<Set<string>> {

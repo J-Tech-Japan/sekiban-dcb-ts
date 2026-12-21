@@ -536,7 +536,7 @@ export function createCloudflareOnlyRuntimeWorker(
     async scheduled(_controller, env, ctx): Promise<void> {
       const serviceIdentity = options.serviceIdentityProvider ?? envServiceIdentity(env);
       const serviceId = requireServiceIdentity(serviceIdentity);
-      await stabilizeDownstream(env, { storeProvider }, undefined, serviceIdentity);
+      await stabilizeDownstream(env, { storeProvider }, serviceId, serviceIdentity, { pendingBudget: 32 });
       const tick = await runGlobalCompletenessTick(env, { serviceIdentityProvider: serviceIdentity });
       const scan = tick.ran ? tick.scan : undefined;
       if (!tick.ran && tick.reason !== "lease_held" && tick.reason !== "throttled") {
@@ -561,6 +561,7 @@ export function createCloudflareOnlyRuntimeWorker(
         serviceIdentityProvider: serviceIdentity,
         maximumSuid: scheduledLiveProjectionMaximumSuid(scan, safeLane?.frontierSuid),
         observer: options.liveProjectionPollObserver,
+        jobBudget: 4,
       });
     },
   };

@@ -45,6 +45,23 @@ export class ProjectionCheckpointCorruption extends Error {
  */
 export const MAX_LIVE_PROJECTION_CONCURRENCY = 8;
 
+/** Default scheduled live-poll budget: behind jobs advanced per invocation. */
+export const DEFAULT_LIVE_PROJECTION_JOB_BUDGET = 4;
+
+function withSharedSuffixReads(store: ProjectionStore): ProjectionStore {
+  const cache = new Map<string, Promise<StoredEvent[]>>();
+  const wrapped = Object.create(store) as ProjectionStore;
+  wrapped.readAllEvents = (serviceId: string, since: string) => {
+    const key = `${serviceId}\0${since}`;
+    const existing = cache.get(key);
+    if (existing !== undefined) return existing;
+    const pending = store.readAllEvents(serviceId, since);
+    cache.set(key, pending);
+    return pending;
+  };
+  return wrapped;
+}
+
 export interface ProjectedTagState {
   payload: string;
   version: number;
@@ -310,9 +327,13 @@ export function catchUpDurableTagState(projector: TagStateProjector, events: rea
  */
 export class ProjectionRuntime {
   constructor(
-    private readonly store: ProjectionStore,
+    store: ProjectionStore,
     private readonly registry: ProjectorRegistry = DEPLOYED_PROJECTOR_REGISTRY,
-  ) {}
+  ) {
+    this.store = withSharedSuffixReads(store);
+  }
+
+  private readonly store: ProjectionStore;
 
   async catchUp(
     serviceId: string,
@@ -446,6 +467,7 @@ export class ProjectionRuntime {
     expectedServiceId?: string,
     expectedAllocatorLineageId?: string,
     safeViewCoverage?: SafeViewCoverageContext,
+    jobBudget?: number,
   ): Promise<CatchUpResult[]> {
     const safeViewAdvance = requireClosedPrefixCertificate === true;
     if (safeViewAdvance) {
@@ -464,13 +486,16 @@ export class ProjectionRuntime {
         if (tagStateIdentityForPolledTag(tag, projector.id, this.registry) !== undefined) jobs.push({ tag, projector: projector.id });
       }
     }
+    const selected = jobBudget === undefined
+      ? jobs
+      : await this.selectScheduledJobs(serviceId, jobs, maximumSuid, jobBudget);
     const results: CatchUpResult[] = [];
     let next = 0;
     const worker = async (): Promise<void> => {
       for (;;) {
         const index = next;
         next += 1;
-        const job = jobs[index];
+        const job = selected[index];
         if (job === undefined) return;
         const identity = tagStateIdentityForPolledTag(job.tag, job.projector, this.registry);
         if (identity !== undefined) {
@@ -489,9 +514,48 @@ export class ProjectionRuntime {
         }
       }
     };
-    const workerCount = Math.min(MAX_LIVE_PROJECTION_CONCURRENCY, jobs.length);
+    const workerCount = Math.min(MAX_LIVE_PROJECTION_CONCURRENCY, selected.length);
     await Promise.all(Array.from({ length: workerCount }, () => worker()));
-    return results;
+    return results.filter((result) => result !== undefined);
+  }
+
+  private async selectScheduledJobs(
+    serviceId: string,
+    jobs: ReadonlyArray<{ readonly tag: string; readonly projector: string }>,
+    maximumSuid: string | null | undefined,
+    jobBudget: number,
+  ): Promise<Array<{ readonly tag: string; readonly projector: string }>> {
+    const ordered = [...jobs].sort((left, right) =>
+      compareSuid(left.tag, right.tag) || compareSuid(left.projector, right.projector));
+    const cursor = await this.store.readLiveProjectionPollCursor?.(serviceId);
+    const start = cursor === undefined
+      ? 0
+      : ordered.findIndex((job) =>
+        compareSuid(job.tag, cursor.tag) > 0
+        || (job.tag === cursor.tag && compareSuid(job.projector, cursor.projector) > 0));
+    const offset = start < 0 ? 0 : start;
+    const rotated = [...ordered.slice(offset), ...ordered.slice(0, offset)];
+    const frontier = maximumSuid === undefined
+      ? (await this.store.readAllEvents(serviceId, "")).at(-1)?.suid ?? ""
+      : maximumSuid;
+    const selected: Array<{ readonly tag: string; readonly projector: string }> = [];
+    for (const job of rotated) {
+      if (selected.length >= jobBudget) break;
+      const identity = tagStateIdentityForPolledTag(job.tag, job.projector, this.registry);
+      if (identity === undefined) continue;
+      if (maximumSuid !== null) {
+        const checkpoint = await this.store.readProjectionCheckpoint(serviceId, projectionIdFor(identity));
+        const lastSuid = checkpoint?.lastSuid ?? "";
+        const caughtUp = lastSuid.length > 0 && (frontier === null || compareSuid(lastSuid, frontier) >= 0);
+        if (caughtUp) continue;
+      }
+      selected.push(job);
+    }
+    const last = selected[selected.length - 1];
+    if (last !== undefined) {
+      await this.store.writeLiveProjectionPollCursor?.(serviceId, last);
+    }
+    return selected;
   }
 }
 

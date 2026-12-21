@@ -211,6 +211,15 @@ export interface DetectorStore {
     lagBoundMs: number,
   ): Promise<PendingArrivalRecord>;
   listPending(serviceId?: string): Promise<PendingArrivalRecord[]>;
+  /**
+   * Delete a fully observed pending row after late-resolution findings are
+   * written. Implementations also retain a settled tombstone so a later
+   * duplicate delivery cannot reopen the row as MISSING_STABLE.
+   */
+  deletePending?(serviceId: string, eventId: string): Promise<void>;
+  /** Durable round-robin cursor: last examined incomplete pending event id. */
+  readStabilizeCursor?(serviceId: string): Promise<string | undefined>;
+  writeStabilizeCursor?(serviceId: string, eventId: string): Promise<void>;
   appendFinding(finding: InconsistencyFinding): Promise<void>;
   hasFinding(
     serviceId: string,
@@ -293,6 +302,12 @@ export interface ProjectionStore {
   projectionLag(serviceId: string, projectionId: string, tag: string): Promise<ProjectionLag>;
   /** Catch-up must persist an ORDER_VIOLATION before failing closed. */
   appendDeliveryIncident(incident: DeliveryIncident): Promise<void>;
+  /** Durable round-robin cursor for scheduled live-projection job paging. */
+  readLiveProjectionPollCursor?(serviceId: string): Promise<{ readonly tag: string; readonly projector: string } | undefined>;
+  writeLiveProjectionPollCursor?(
+    serviceId: string,
+    cursor: { readonly tag: string; readonly projector: string },
+  ): Promise<void>;
   /** Optional exact-row heartbeat read. Absent on providers without this registry. */
   readProjectionStatusHeartbeat?(
     serviceId: string,

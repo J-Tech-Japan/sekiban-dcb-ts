@@ -604,9 +604,14 @@ export function createRuntimeWorker(options: RuntimeWorkerOptions = {}): Exporte
 
     async scheduled(_controller, env): Promise<void> {
       const serviceIdentity = options.serviceIdentityProvider ?? envServiceIdentity(env);
-      requireServiceIdentity(serviceIdentity);
-      await stabilizeDownstream(env, { storeProvider }, undefined, serviceIdentity);
-      await pollLiveProjections(env, { registry: composition.projectors, storeProvider, serviceIdentityProvider: serviceIdentity });
+      const serviceId = requireServiceIdentity(serviceIdentity);
+      await stabilizeDownstream(env, { storeProvider }, serviceId, serviceIdentity, { pendingBudget: 32 });
+      await pollLiveProjections(env, {
+        registry: composition.projectors,
+        storeProvider,
+        serviceIdentityProvider: serviceIdentity,
+        jobBudget: 4,
+      });
     },
   };
 }

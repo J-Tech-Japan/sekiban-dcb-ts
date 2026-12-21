@@ -447,6 +447,18 @@ export class CosmosRestClient implements CosmosDocumentClient {
     return true;
   }
 
+  async delete(container: string, id: string, partitionKey: string): Promise<boolean> {
+    const response = await this.request(
+      "DELETE",
+      `dbs/${encodeURIComponent(this.database)}/colls/${encodeURIComponent(container)}/docs/${encodeURIComponent(id)}`,
+      undefined,
+      { "x-ms-documentdb-partitionkey": JSON.stringify([partitionKey]) },
+    );
+    if (response.status === 404) return false;
+    if (!response.ok) throw await this.errorFrom(response, "Cosmos document delete failed");
+    return true;
+  }
+
   async query<T extends JsonObject>(
     container: string,
     query: string,
@@ -620,6 +632,16 @@ interface PendingDocument extends JsonObject {
   observedPaths: string[];
   firstObservedAt: number;
   lagBoundMs: number;
+  kind?: "pending" | "settled";
+}
+
+interface CursorDocument extends JsonObject {
+  id: string;
+  serviceId: string;
+  kind: "scheduled-cursor";
+  stabilizeEventId?: string;
+  livePollTag?: string;
+  livePollProjector?: string;
 }
 
 interface FindingDocument extends JsonObject {
@@ -878,6 +900,18 @@ export class CosmosEventStore implements EventStore, DetectorStore, ProjectionSt
 
   async upsertPending(message: DownstreamOutboxMessage, firstObservedAt: number, lagBoundMs: number): Promise<PendingArrivalRecord> {
     this.ready();
+    const settled = await this.client.read<PendingDocument>(
+      this.containers.pendingArrivals,
+      safeId("settled", message.eventId),
+      message.serviceId,
+    );
+    if (settled !== undefined) {
+      const pending = pendingFrom(settled.document);
+      if (pending.attemptId !== message.attemptId || pending.suid !== message.suid) {
+        throw new Error(`EventId ${message.eventId} has contradictory pending-arrival identity`);
+      }
+      return pending;
+    }
     const id = safeId(message.eventId);
     for (let attempt = 0; attempt < 8; attempt += 1) {
       const existing = await this.client.read<PendingDocument>(this.containers.pendingArrivals, id, message.serviceId);
@@ -928,8 +962,100 @@ export class CosmosEventStore implements EventStore, DetectorStore, ProjectionSt
       serviceId === undefined ? [] : [{ name: "@serviceId", value: serviceId }],
       serviceId,
     );
-    return rows.map((row) => pendingFrom(row.document)).sort((left, right) =>
-      binaryCompare(left.serviceId, right.serviceId) || binaryCompare(left.eventId, right.eventId));
+    return rows
+      .filter((row) => row.document.kind === undefined || row.document.kind === "pending")
+      .map((row) => pendingFrom(row.document))
+      .sort((left, right) =>
+        binaryCompare(left.serviceId, right.serviceId) || binaryCompare(left.eventId, right.eventId));
+  }
+
+  async deletePending(serviceId: string, eventId: string): Promise<void> {
+    this.ready();
+    const id = safeId(eventId);
+    const existing = await this.client.read<PendingDocument>(this.containers.pendingArrivals, id, serviceId);
+    if (existing !== undefined) {
+      const settled: PendingDocument = {
+        ...existing.document,
+        id: safeId("settled", eventId),
+        kind: "settled",
+      };
+      try {
+        await this.client.create(this.containers.pendingArrivals, settled, serviceId);
+      } catch (error) {
+        if (!isStatus(error, 409)) throw error;
+      }
+    }
+    if (this.client.delete !== undefined) {
+      await this.client.delete(this.containers.pendingArrivals, id, serviceId);
+      return;
+    }
+    throw new Error("Cosmos pending delete requires a document client that implements delete");
+  }
+
+  async readStabilizeCursor(serviceId: string): Promise<string | undefined> {
+    this.ready();
+    const row = await this.client.read<CursorDocument>(
+      this.containers.pendingArrivals,
+      safeId("scheduled-cursor"),
+      serviceId,
+    );
+    const value = row?.document.stabilizeEventId;
+    return typeof value === "string" && value.length > 0 ? value : undefined;
+  }
+
+  async writeStabilizeCursor(serviceId: string, eventId: string): Promise<void> {
+    this.ready();
+    await this.upsertCursor(serviceId, { stabilizeEventId: eventId });
+  }
+
+  async readLiveProjectionPollCursor(serviceId: string): Promise<{ readonly tag: string; readonly projector: string } | undefined> {
+    this.ready();
+    const row = await this.client.read<CursorDocument>(
+      this.containers.pendingArrivals,
+      safeId("scheduled-cursor"),
+      serviceId,
+    );
+    const tag = row?.document.livePollTag;
+    const projector = row?.document.livePollProjector;
+    if (typeof tag !== "string" || typeof projector !== "string") return undefined;
+    return { tag, projector };
+  }
+
+  async writeLiveProjectionPollCursor(
+    serviceId: string,
+    cursor: { readonly tag: string; readonly projector: string },
+  ): Promise<void> {
+    this.ready();
+    await this.upsertCursor(serviceId, { livePollTag: cursor.tag, livePollProjector: cursor.projector });
+  }
+
+  private async upsertCursor(
+    serviceId: string,
+    patch: Partial<Pick<CursorDocument, "stabilizeEventId" | "livePollTag" | "livePollProjector">>,
+  ): Promise<void> {
+    const id = safeId("scheduled-cursor");
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      const existing = await this.client.read<CursorDocument>(this.containers.pendingArrivals, id, serviceId);
+      const document: CursorDocument = {
+        id,
+        serviceId,
+        kind: "scheduled-cursor",
+        stabilizeEventId: patch.stabilizeEventId ?? existing?.document.stabilizeEventId,
+        livePollTag: patch.livePollTag ?? existing?.document.livePollTag,
+        livePollProjector: patch.livePollProjector ?? existing?.document.livePollProjector,
+      };
+      if (existing === undefined) {
+        try {
+          await this.client.create(this.containers.pendingArrivals, document, serviceId);
+          return;
+        } catch (error) {
+          if (isStatus(error, 409)) continue;
+          throw error;
+        }
+      }
+      if (await this.client.replace(this.containers.pendingArrivals, document, serviceId, existing.etag)) return;
+    }
+    throw new Error("Cosmos scheduled cursor CAS did not converge");
   }
 
   async appendFinding(finding: InconsistencyFinding): Promise<void> {
