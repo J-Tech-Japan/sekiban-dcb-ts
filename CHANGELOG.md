@@ -2,13 +2,43 @@
 
 ## Unreleased
 
-### @sekiban/dcb-runtime
+## @sekiban/dcb-domain 0.3.4 (matched release)
+
+Matched `@sekiban/dcb-{core,domain,client,runtime}@0.3.4` with helper/creator
+`0.2.4` (release candidates until the separate maintainer publish).
+
+### @sekiban/dcb-core 0.3.4
+
+- Matched-set republish with no intended public API change.
+
+### @sekiban/dcb-domain 0.3.4
+
+- Matched-set republish with no intended public API change. Pins
+  `@sekiban/dcb-core` to the exact matched `0.3.4` release.
+
+### @sekiban/dcb-client 0.3.4
+
+- Matched-set republish with no intended public API change. Pins
+  `@sekiban/dcb-core` and `@sekiban/dcb-domain` to the exact matched `0.3.4`
+  release.
+
+### @sekiban/dcb-runtime 0.3.4
 
 - `handleDownstreamQueue` short-circuits the rest of a batch after a Worker
   per-invocation API-request budget error (returned `failures` or empty-catch
   throw), calling per-message `retry()` without further delivery attempts.
   Empty-catch logs `errorClass` + `correlationId` and omits error text (#380 /
   SDT-G176).
+
+### @sekiban/dcb-cloudflare 0.2.4
+
+- Helper republish pinning `@sekiban/dcb-runtime` to the exact matched `0.3.4`
+  release.
+
+### @sekiban/create-dcb 0.2.4
+
+- Creator republish. Generated project pins the matched `0.3.4` set and permits
+  `@sekiban/dcb-cloudflare` from `^0.2.4`.
 
 ## @sekiban/dcb-domain 0.3.3 (matched release)
 
