@@ -48,24 +48,26 @@ export const MAX_LIVE_PROJECTION_CONCURRENCY = 8;
 /** Default scheduled live-poll budget: behind jobs advanced per invocation. */
 export const DEFAULT_LIVE_PROJECTION_JOB_BUDGET = 4;
 
-function withSharedSuffixReads(store: ProjectionStore): ProjectionStore {
+type SuffixReader = (serviceId: string, since: string) => Promise<StoredEvent[]>;
+
+function createSharedSuffixReader(store: ProjectionStore): SuffixReader {
   const cache = new Map<string, Promise<StoredEvent[]>>();
-  return new Proxy(store, {
-    get(target, property) {
-      if (property === "readAllEvents") {
-        return (serviceId: string, since: string) => {
-          const key = `${serviceId}\0${since}`;
-          const existing = cache.get(key);
-          if (existing !== undefined) return existing;
-          const pending = target.readAllEvents(serviceId, since);
-          cache.set(key, pending);
-          return pending;
-        };
-      }
-      const value = Reflect.get(target, property, target);
-      return typeof value === "function" ? value.bind(target) : value;
-    },
-  });
+  return (serviceId: string, since: string) => {
+    const key = `${serviceId}\0${since}`;
+    const existing = cache.get(key);
+    if (existing !== undefined) return existing;
+    const pending = store.readAllEvents(serviceId, since);
+    cache.set(key, pending);
+    return pending;
+  };
+}
+
+function requireScheduledProjectionStore(store: ProjectionStore): void {
+  if (store.readServiceHeadSuid === undefined
+    || store.readLiveProjectionPollCursor === undefined
+    || store.writeLiveProjectionPollCursor === undefined) {
+    throw new Error("scheduled live poll requires readServiceHeadSuid and durable poll cursor methods");
+  }
 }
 
 export interface ProjectedTagState {
@@ -339,6 +341,7 @@ async function catchUpOn(
   nowMs: number,
   hooks: CatchUpHooks = {},
   options: ProjectionCatchUpOptions = {},
+  readSuffix: SuffixReader = (id, since) => store.readAllEvents(id, since),
 ): Promise<CatchUpResult> {
   const projector = registry.resolve(identity.tagProjector);
   if (projector === undefined) {
@@ -371,7 +374,7 @@ async function catchUpOn(
   for (let retry = 0; retry < MAX_CHECKPOINT_CAS_RETRIES; retry += 1) {
     let checkpoint = await store.readProjectionCheckpoint(serviceId, projectionId);
     let state = stateFromCheckpoint(projector, checkpoint);
-    const sourceEvents = await store.readAllEvents(serviceId, checkpoint?.lastSuid ?? "");
+    const sourceEvents = await readSuffix(serviceId, checkpoint?.lastSuid ?? "");
     let advancedSourceEvents = 0;
     let appliedEvents = 0;
     let casConflict = false;
@@ -489,7 +492,7 @@ export class ProjectionRuntime {
     jobBudget?: number,
   ): Promise<CatchUpResult[]> {
     return await this.pollRegisteredWithStore(
-      withSharedSuffixReads(this.store),
+      this.store,
       serviceId,
       nowMs,
       maximumSuid,
@@ -516,6 +519,8 @@ export class ProjectionRuntime {
     safeViewCoverage?: SafeViewCoverageContext,
     jobBudget?: number,
   ): Promise<CatchUpResult[]> {
+    if (jobBudget !== undefined) requireScheduledProjectionStore(store);
+    const readSuffix = createSharedSuffixReader(store);
     const safeViewAdvance = requireClosedPrefixCertificate === true;
     if (safeViewAdvance) {
       validatedClosedPrefixSuid({
@@ -557,7 +562,7 @@ export class ProjectionRuntime {
               safeViewCoverage,
             }
             : { maximumSuid };
-          results[index] = await catchUpOn(store, this.registry, serviceId, identity, nowMs, {}, options);
+          results[index] = await catchUpOn(store, this.registry, serviceId, identity, nowMs, {}, options, readSuffix);
         }
       }
     };

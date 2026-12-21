@@ -77,6 +77,16 @@ export class InconsistencyDetector {
     options: { readonly pendingBudget?: number } = {},
   ): Promise<void> {
     const now = clock.now();
+    if (options.pendingBudget !== undefined) {
+      if (this.store.deletePending === undefined
+        || this.store.readPending === undefined
+        || this.store.isPendingSettled === undefined
+        || this.store.readStabilizeCursor === undefined
+        || this.store.writeStabilizeCursor === undefined
+        || this.store.listOpenMissingFindings === undefined) {
+        throw new Error("scheduled stabilize requires pending settlement, keyed reads, and durable cursor methods");
+      }
+    }
     const listed = await this.store.listPending(serviceId);
     const incomplete: PendingArrivalRecord[] = [];
     for (const pending of listed) {

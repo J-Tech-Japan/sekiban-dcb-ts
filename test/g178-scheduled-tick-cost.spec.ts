@@ -1263,4 +1263,51 @@ describe("SDT-G178 scheduled tick cost", () => {
     });
     expect(second.map((result) => result.tag)).toEqual(["room:e"]);
   });
+
+  it("polls a frozen store without proxy invariant failures", async () => {
+    const tags = ["room:a", "room:b"];
+    const events = tags.map((tag, index) => g32StoredEvent(g32Message({
+      serviceId: "svc",
+      tag,
+      eventId: g32EventId(`frozen-${index}`),
+      suid: g32Suid(`frozen-${index + 1}`),
+      eventTags: [tag],
+    })));
+    const store = Object.freeze(memoryStore({ events, tags }));
+    const results = await pollLiveProjections({}, {
+      store,
+      serviceId: "svc",
+      registry,
+      clock: { now: () => Date.now() },
+      jobBudget: 4,
+    });
+    expect(results).toHaveLength(2);
+  });
+
+  it("rejects scheduled providers that omit settlement and cursor methods", async () => {
+    const store = memoryStore({
+      pending: [pending("svc", "legacy", ["room:a", "room:b"], ["room:a", "room:b"])],
+      tags: ["room:a"],
+    });
+    const incomplete = store as unknown as Record<string, unknown>;
+    delete incomplete.deletePending;
+    delete incomplete.readPending;
+    delete incomplete.isPendingSettled;
+    delete incomplete.readStabilizeCursor;
+    delete incomplete.writeStabilizeCursor;
+    delete incomplete.listOpenMissingFindings;
+    delete incomplete.readServiceHeadSuid;
+    delete incomplete.readLiveProjectionPollCursor;
+    delete incomplete.writeLiveProjectionPollCursor;
+    const detector = new InconsistencyDetector(store, { isExcludedAudited: async () => false });
+    await expect(detector.stabilize({ now: () => 40_000 }, "svc", { pendingBudget: 32 }))
+      .rejects.toThrow(/scheduled stabilize requires/);
+    await expect(pollLiveProjections({}, {
+      store,
+      serviceId: "svc",
+      registry,
+      clock: { now: () => Date.now() },
+      jobBudget: 4,
+    })).rejects.toThrow(/scheduled live poll requires/);
+  });
 });
