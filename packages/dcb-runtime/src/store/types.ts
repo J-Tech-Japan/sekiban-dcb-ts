@@ -217,6 +217,8 @@ export interface DetectorStore {
    * absent so a later stabilize cannot emit MISSING_STABLE.
    */
   readPending?(serviceId: string, eventId: string): Promise<PendingArrivalRecord | undefined>;
+  /** True when a settlement tombstone exists for this service/event pair. */
+  isPendingSettled?(serviceId: string, eventId: string): Promise<boolean>;
   /**
    * Delete a fully observed pending row after late-resolution findings are
    * written. Implementations also retain a settled tombstone so a later
@@ -234,6 +236,8 @@ export interface DetectorStore {
     classification: InconsistencyClassification,
   ): Promise<boolean>;
   listFindings(serviceId?: string, eventId?: string): Promise<InconsistencyFinding[]>;
+  /** MISSING_STABLE rows that do not yet have a matching RESOLVED_LATE finding. */
+  listOpenMissingFindings?(serviceId?: string): Promise<InconsistencyFinding[]>;
   appendDeliveryIncident(incident: DeliveryIncident): Promise<void>;
   hasDeliveryIncident(serviceId: string, identityKey: string): Promise<boolean>;
   listDeliveryIncidents(serviceId?: string): Promise<DeliveryIncident[]>;

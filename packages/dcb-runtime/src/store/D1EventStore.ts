@@ -1279,7 +1279,16 @@ export class D1EventStore implements EventStore, DetectorStore, ProjectionStore,
       return settledAfter;
     }
     const pending = await this.pendingById(message.serviceId, message.eventId);
-    if (pending === undefined) throw new Error("D1 pending arrival was not persisted");
+    if (pending === undefined) {
+      const settledLate = await this.settledById(message.serviceId, message.eventId);
+      if (settledLate !== undefined) {
+        if (settledLate.attemptId !== message.attemptId || settledLate.suid !== message.suid) {
+          throw new D1IdentityConflictError(`EventId ${message.eventId} has contradictory pending-arrival identity`);
+        }
+        return settledLate;
+      }
+      throw new Error("D1 pending arrival was not persisted");
+    }
     if (pending.attemptId !== message.attemptId || pending.suid !== message.suid) {
       throw new D1IdentityConflictError(`EventId ${message.eventId} has contradictory pending-arrival identity`);
     }
@@ -1322,6 +1331,11 @@ export class D1EventStore implements EventStore, DetectorStore, ProjectionStore,
       return undefined;
     }
     return this.pendingById(serviceId, eventId);
+  }
+
+  async isPendingSettled(serviceId: string, eventId: string): Promise<boolean> {
+    this.ready();
+    return (await this.settledById(serviceId, eventId)) !== undefined;
   }
 
   async deletePending(serviceId: string, eventId: string): Promise<void> {
@@ -1432,6 +1446,42 @@ export class D1EventStore implements EventStore, DetectorStore, ProjectionStore,
         ORDER BY sequence ASC`,
       ...values,
     );
+    return rows.map(findingFrom);
+  }
+
+  async listOpenMissingFindings(serviceId?: string): Promise<InconsistencyFinding[]> {
+    this.ready();
+    const rows = serviceId === undefined
+      ? await this.rows(
+        `SELECT missing.service_id, missing.event_id, missing.path, missing.classification,
+                missing.first_observed_at, missing.lag_bound_ms, missing.observed_at
+           FROM serialized_dcb_inconsistency_findings AS missing
+          WHERE missing.classification = 'MISSING_STABLE'
+            AND NOT EXISTS (
+              SELECT 1 FROM serialized_dcb_inconsistency_findings AS resolved
+               WHERE resolved.service_id = missing.service_id
+                 AND resolved.event_id = missing.event_id
+                 AND resolved.path = missing.path
+                 AND resolved.classification = 'RESOLVED_LATE'
+            )
+          ORDER BY missing.sequence ASC`,
+      )
+      : await this.rows(
+        `SELECT missing.service_id, missing.event_id, missing.path, missing.classification,
+                missing.first_observed_at, missing.lag_bound_ms, missing.observed_at
+           FROM serialized_dcb_inconsistency_findings AS missing
+          WHERE missing.service_id = ?
+            AND missing.classification = 'MISSING_STABLE'
+            AND NOT EXISTS (
+              SELECT 1 FROM serialized_dcb_inconsistency_findings AS resolved
+               WHERE resolved.service_id = missing.service_id
+                 AND resolved.event_id = missing.event_id
+                 AND resolved.path = missing.path
+                 AND resolved.classification = 'RESOLVED_LATE'
+            )
+          ORDER BY missing.sequence ASC`,
+        serviceId,
+      );
     return rows.map(findingFrom);
   }
 

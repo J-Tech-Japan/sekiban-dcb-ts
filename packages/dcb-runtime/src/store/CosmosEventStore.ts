@@ -1064,6 +1064,11 @@ export class CosmosEventStore implements EventStore, DetectorStore, ProjectionSt
     return pendingFrom(existing.document);
   }
 
+  async isPendingSettled(serviceId: string, eventId: string): Promise<boolean> {
+    this.ready();
+    return (await settledPending(this.client, this.containers.pendingArrivals, serviceId, eventId)) !== undefined;
+  }
+
   async deletePending(serviceId: string, eventId: string): Promise<void> {
     this.ready();
     const id = safeId(eventId);
@@ -1339,6 +1344,18 @@ export class CosmosEventStore implements EventStore, DetectorStore, ProjectionSt
       .filter((row) => row.document.kind === undefined)
       .map((row) => findingFrom(row.document)).sort((left, right) =>
       left.observedAt - right.observedAt || binaryCompare(left.eventId, right.eventId) || binaryCompare(left.path, right.path));
+  }
+
+  async listOpenMissingFindings(serviceId?: string): Promise<InconsistencyFinding[]> {
+    const findings = await this.listFindings(serviceId);
+    const resolved = new Set(
+      findings
+        .filter((item) => item.classification === "RESOLVED_LATE")
+        .map((item) => `${item.serviceId}:${item.eventId}:${item.path}`),
+    );
+    return findings.filter((item) =>
+      item.classification === "MISSING_STABLE"
+      && !resolved.has(`${item.serviceId}:${item.eventId}:${item.path}`));
   }
 
   private async eventDocuments(serviceId: string): Promise<CosmosDocumentRecord<EventDocument>[]> {

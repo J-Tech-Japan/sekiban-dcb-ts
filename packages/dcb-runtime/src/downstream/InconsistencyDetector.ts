@@ -154,16 +154,29 @@ export class InconsistencyDetector {
     const pendingKeys = new Set(
       (await this.store.listPending(serviceId)).map((row) => `${row.serviceId}:${row.eventId}`),
     );
-    const findings = await this.store.listFindings(serviceId);
-    const resolved = new Set(
-      findings
-        .filter((item) => item.classification === "RESOLVED_LATE")
-        .map((item) => `${item.serviceId}:${item.eventId}:${item.path}`),
-    );
+    let findings: InconsistencyFinding[];
+    const resolved = new Set<string>();
+    if (this.store.listOpenMissingFindings !== undefined) {
+      findings = await this.store.listOpenMissingFindings(serviceId);
+    } else {
+      const listed = await this.store.listFindings(serviceId);
+      findings = listed.filter((item) => item.classification === "MISSING_STABLE");
+      for (const item of listed) {
+        if (item.classification === "RESOLVED_LATE") {
+          resolved.add(`${item.serviceId}:${item.eventId}:${item.path}`);
+        }
+      }
+    }
     for (const item of findings) {
       if (item.classification !== "MISSING_STABLE") continue;
       if (pendingKeys.has(`${item.serviceId}:${item.eventId}`)) continue;
       if (resolved.has(`${item.serviceId}:${item.eventId}:${item.path}`)) continue;
+      const current = await this.currentPending(item.serviceId, item.eventId);
+      if (current !== undefined) continue;
+      if (this.store.isPendingSettled === undefined
+        || !(await this.store.isPendingSettled(item.serviceId, item.eventId))) {
+        continue;
+      }
       await this.store.appendFinding({ ...item, classification: "RESOLVED_LATE", observedAt });
     }
   }

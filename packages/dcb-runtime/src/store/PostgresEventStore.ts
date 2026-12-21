@@ -947,6 +947,13 @@ export class PostgresEventStore implements EventStore, DetectorStore, Projection
     }
     const pending = await this.pendingById(message.serviceId, message.eventId);
     if (pending === undefined) {
+      const settledLate = await this.settledById(message.serviceId, message.eventId);
+      if (settledLate !== undefined) {
+        if (settledLate.attemptId !== message.attemptId || settledLate.suid !== message.suid) {
+          throw new Error(`EventId ${message.eventId} has contradictory pending-arrival identity`);
+        }
+        return settledLate;
+      }
       throw new Error("PostgreSQL pending record was not persisted");
     }
     return pending;
@@ -987,6 +994,10 @@ export class PostgresEventStore implements EventStore, DetectorStore, Projection
       return undefined;
     }
     return this.pendingById(serviceId, eventId);
+  }
+
+  async isPendingSettled(serviceId: string, eventId: string): Promise<boolean> {
+    return (await this.settledById(serviceId, eventId)) !== undefined;
   }
 
   async deletePending(serviceId: string, eventId: string): Promise<void> {
@@ -1188,6 +1199,33 @@ export class PostgresEventStore implements EventStore, DetectorStore, Projection
          FROM serialized_dcb_inconsistency_findings
          ${predicates.length === 0 ? "" : `WHERE ${predicates.join(" AND ")}`}
         ORDER BY sequence ASC`,
+      values,
+    );
+    return rows.map(findingFrom);
+  }
+
+  async listOpenMissingFindings(serviceId?: string): Promise<InconsistencyFinding[]> {
+    const values: string[] = [];
+    const predicates = [
+      "missing.classification = 'MISSING_STABLE'",
+      `NOT EXISTS (
+         SELECT 1 FROM serialized_dcb_inconsistency_findings AS resolved
+          WHERE resolved.service_id = missing.service_id
+            AND resolved.event_id = missing.event_id
+            AND resolved.path = missing.path
+            AND resolved.classification = 'RESOLVED_LATE'
+       )`,
+    ];
+    if (serviceId !== undefined) {
+      values.push(serviceId);
+      predicates.unshift(`missing.service_id = $${values.length}`);
+    }
+    const rows = await this.query(
+      `SELECT missing.service_id, missing.event_id, missing.path, missing.classification,
+              missing.first_observed_at, missing.lag_bound_ms, missing.observed_at
+         FROM serialized_dcb_inconsistency_findings AS missing
+        WHERE ${predicates.join(" AND ")}
+        ORDER BY missing.sequence ASC`,
       values,
     );
     return rows.map(findingFrom);

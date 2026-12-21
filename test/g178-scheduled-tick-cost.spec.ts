@@ -150,6 +150,18 @@ function memoryStore(input: {
       }
       return pendingRows.get(key);
     },
+    isPendingSettled: async (serviceId: string, eventId: string) => settled.has(`${serviceId}:${eventId}`),
+    listOpenMissingFindings: async (serviceId?: string) => {
+      const resolved = new Set(
+        findings
+          .filter((finding) => finding.classification === "RESOLVED_LATE")
+          .map((finding) => `${finding.serviceId}:${finding.eventId}:${finding.path}`),
+      );
+      return findings.filter((finding) =>
+        finding.classification === "MISSING_STABLE"
+        && (serviceId === undefined || finding.serviceId === serviceId)
+        && !resolved.has(`${finding.serviceId}:${finding.eventId}:${finding.path}`));
+    },
     deletePending: async (serviceId: string, eventId: string) => {
       const key = `${serviceId}:${eventId}`;
       const row = pendingRows.get(key);
@@ -1045,5 +1057,134 @@ describe("SDT-G178 scheduled tick cost", () => {
     await detector.stabilize({ now: () => 50_100 + MIN_STABILITY_HORIZON_MS }, serviceId);
     expect((await store.listFindings(serviceId, eventId))
       .filter((finding) => finding.classification === "MISSING_STABLE")).toEqual([]);
+  });
+
+  it("does not resolve a concurrent incomplete finding as an orphan", async () => {
+    const store = memoryStore({
+      pending: [pending("svc", "late-orphan", ["room:a"], ["room:a", "room:b"])],
+    });
+    store.findings.push({
+      serviceId: "svc",
+      eventId: "late-orphan",
+      path: "room:b",
+      classification: "MISSING_STABLE",
+      firstObservedAt: 1_000,
+      lagBoundMs: MIN_STABILITY_HORIZON_MS,
+      observedAt: 30_000,
+    });
+    const detector = new InconsistencyDetector(store, { isExcludedAudited: async () => false });
+    store.listPending = async () => [];
+    await detector.stabilize({ now: () => 1_000 + MIN_STABILITY_HORIZON_MS }, "svc");
+    const findings = await store.listFindings("svc", "late-orphan");
+    expect(findings.filter((finding) => finding.classification === "MISSING_STABLE")).toHaveLength(1);
+    expect(findings.filter((finding) => finding.classification === "RESOLVED_LATE")).toEqual([]);
+    expect(store.pendingRows.get("svc:late-orphan")?.observedPaths).toEqual(["room:a"]);
+  });
+
+  it("resolves an orphan MISSING_STABLE only after settlement evidence", async () => {
+    const store = memoryStore({});
+    store.settled.set("svc:settled-orphan", pending("svc", "settled-orphan", ["room:a", "room:b"], ["room:a", "room:b"]));
+    store.findings.push({
+      serviceId: "svc",
+      eventId: "settled-orphan",
+      path: "room:b",
+      classification: "MISSING_STABLE",
+      firstObservedAt: 1_000,
+      lagBoundMs: MIN_STABILITY_HORIZON_MS,
+      observedAt: 30_000,
+    });
+    const detector = new InconsistencyDetector(store, { isExcludedAudited: async () => false });
+    await detector.stabilize({ now: () => 40_000 }, "svc");
+    expect((await store.listFindings("svc", "settled-orphan"))
+      .some((finding) => finding.classification === "RESOLVED_LATE")).toBe(true);
+  });
+
+  it("returns a settled D1 row when pending disappears between settlement checks", async () => {
+    const serviceId = `g178-settle-gap-${crypto.randomUUID()}`;
+    const first = withG44FixtureFacts(g32Message({
+      serviceId,
+      tag: "room:a",
+      eventId: g32EventId(`${serviceId}-gap`),
+      suid: g32Suid(`${serviceId}-gap`),
+      eventTags: ["room:a", "room:b"],
+      allocatorLineageId: "g178-lineage",
+    }));
+    const plain = new D1EventStore(database());
+    await plain.initialize();
+    const observer = new InconsistencyDetector(plain, { isExcludedAudited: async () => false });
+    await observer.observe(first, 1_000, 0);
+    await observer.observe({ ...first, tag: "room:b" }, 1_100, 0);
+    let raced = false;
+    let armed = false;
+    const raw = database();
+    const wrapped = {
+      prepare(sql: string) {
+        if (armed && !raced && sql.includes("FROM serialized_dcb_pending_arrivals WHERE service_id = ? AND event_id = ?")) {
+          raced = true;
+          return {
+            bind: () => ({
+              first: async () => null,
+              all: async () => {
+                const settler = new D1EventStore(database());
+                await settler.initialize();
+                await new InconsistencyDetector(settler, { isExcludedAudited: async () => false })
+                  .stabilize({ now: () => 1_200 }, serviceId);
+                return { results: [] };
+              },
+              run: async () => ({}),
+            }),
+          };
+        }
+        return raw.prepare(sql);
+      },
+      batch: raw.batch.bind(raw),
+      exec: raw.exec.bind(raw),
+    } as unknown as D1Database;
+    const racing = new D1EventStore(wrapped);
+    await racing.initialize();
+    armed = true;
+    const result = await racing.upsertPending(first, 50_000, MIN_STABILITY_HORIZON_MS);
+    expect(result.observedPaths.sort()).toEqual(["room:a", "room:b"]);
+    expect(await plain.listPending(serviceId)).toEqual([]);
+  });
+
+  it("returns a settled Postgres row when pending disappears between settlement checks", async () => {
+    const url = (env as unknown as { POSTGRES_URL?: string }).POSTGRES_URL;
+    if (url === undefined || url.length === 0) throw new Error("POSTGRES_URL is required");
+    const serviceId = `g178pgap-${crypto.randomUUID()}`.slice(0, 64);
+    const first = withG44FixtureFacts(g32Message({
+      serviceId,
+      tag: "room:a",
+      eventId: g32EventId(`${serviceId}-gap`),
+      suid: g32Suid(`${serviceId}-gap`),
+      eventTags: ["room:a", "room:b"],
+      allocatorLineageId: "g178-lineage",
+    }));
+    const store = new PostgresEventStore(url);
+    await store.initialize();
+    const observer = new InconsistencyDetector(store, { isExcludedAudited: async () => false });
+    await observer.observe(first, 1_000, 0);
+    await observer.observe({ ...first, tag: "room:b" }, 1_100, 0);
+    let raced = false;
+    let armed = false;
+    const internal = store as unknown as {
+      query: (statement: string, parameters?: unknown[]) => Promise<unknown>;
+    };
+    const original = internal.query.bind(store);
+    internal.query = async (statement, parameters) => {
+      if (armed && !raced && statement.includes("FROM serialized_dcb_pending_arrivals") && statement.includes("event_id = $2") && !statement.includes("FOR UPDATE")) {
+        raced = true;
+        const settler = new PostgresEventStore(url);
+        await settler.initialize();
+        await new InconsistencyDetector(settler, { isExcludedAudited: async () => false })
+          .stabilize({ now: () => 1_200 }, serviceId);
+        return [];
+      }
+      return original(statement, parameters);
+    };
+    armed = true;
+    const result = await store.upsertPending(first, 50_000, MIN_STABILITY_HORIZON_MS);
+    expect(result.observedPaths.sort()).toEqual(["room:a", "room:b"]);
+    expect(await store.listPending(serviceId)).toEqual([]);
   });
 });
