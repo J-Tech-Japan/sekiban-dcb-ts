@@ -124,6 +124,9 @@ export class InconsistencyDetector {
   }
 
   private async currentPending(serviceId: string, eventId: string): Promise<PendingArrivalRecord | undefined> {
+    if (this.store.readPending !== undefined) {
+      return this.store.readPending(serviceId, eventId);
+    }
     return (await this.store.listPending(serviceId)).find((row) => row.eventId === eventId);
   }
 

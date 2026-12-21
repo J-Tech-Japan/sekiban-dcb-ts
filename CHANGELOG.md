@@ -6,8 +6,9 @@
 
 - Default-bound `scheduled()` live-projection poll to 4 behind jobs and
   stabilize to 32 incomplete pending rows, with durable round-robin resume.
-  Shared suffix reads, batched D1/Postgres arrival loads, and settled pending
-  delete after late resolution. Residual request cost remains; this is not a
+  Shared suffix reads, batched D1/Postgres arrival loads, service-head
+  frontier lookup, keyed pending revalidation, and settled pending delete
+  after late resolution. Residual request cost remains; this is not a
   1,000-request SLA (#381 / SDT-G178). Apply
   `0025_scheduled_tick_cursors.sql` before upgrading.
 

@@ -212,6 +212,12 @@ export interface DetectorStore {
   ): Promise<PendingArrivalRecord>;
   listPending(serviceId?: string): Promise<PendingArrivalRecord[]>;
   /**
+   * Point read for one pending row. A settlement tombstone is authoritative:
+   * leftover pending documents for that event are cleaned up and treated as
+   * absent so a later stabilize cannot emit MISSING_STABLE.
+   */
+  readPending?(serviceId: string, eventId: string): Promise<PendingArrivalRecord | undefined>;
+  /**
    * Delete a fully observed pending row after late-resolution findings are
    * written. Implementations also retain a settled tombstone so a later
    * duplicate delivery cannot reopen the row as MISSING_STABLE.
@@ -282,6 +288,8 @@ export interface ProjectionStatusWriteResult {
  */
 export interface ProjectionStore {
   readAllEvents(serviceId: string, since: string): Promise<StoredEvent[]>;
+  /** Latest service SUID without hydrating historical events or arrivals. */
+  readServiceHeadSuid?(serviceId: string): Promise<string>;
   /** Optional D1-backed detector for a newly admitted lower SUID. */
   findLateLowerSuid?(serviceId: string, checkpointSuid: string, checkpointUpdatedAt: number): Promise<StoredEvent | undefined>;
   /** Structured detector result; unknown evidence must not become a refusal. */

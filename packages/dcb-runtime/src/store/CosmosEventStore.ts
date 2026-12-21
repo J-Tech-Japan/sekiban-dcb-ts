@@ -278,6 +278,24 @@ async function settledPending(
   return settled === undefined ? undefined : pendingFrom(settled.document);
 }
 
+async function discardSettledPending(
+  client: CosmosDocumentClient,
+  container: string,
+  serviceId: string,
+  eventId: string,
+): Promise<void> {
+  if (client.delete === undefined) {
+    throw new Error("Cosmos pending delete requires a document client that implements delete");
+  }
+  const id = safeId(eventId);
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    await client.delete(container, id, serviceId);
+    const leftover = await client.read<PendingDocument>(container, id, serviceId);
+    if (leftover === undefined) return;
+  }
+  throw new Error(`Cosmos settled pending cleanup did not converge for ${eventId}`);
+}
+
 async function pendingOrSettled(
   client: CosmosDocumentClient,
   container: string,
@@ -289,9 +307,7 @@ async function pendingOrSettled(
   if (settled.attemptId !== message.attemptId || settled.suid !== message.suid) {
     throw new Error(`EventId ${message.eventId} has contradictory pending-arrival identity`);
   }
-  if (client.delete !== undefined) {
-    await client.delete(container, safeId(message.eventId), message.serviceId);
-  }
+  await discardSettledPending(client, container, message.serviceId, message.eventId);
   return settled;
 }
 
@@ -830,6 +846,19 @@ export class CosmosEventStore implements EventStore, DetectorStore, ProjectionSt
       .sort((left, right) => compareCosmosSuid(left.suid, right.suid) || binaryCompare(left.eventId, right.eventId));
   }
 
+  async readServiceHeadSuid(serviceId: string): Promise<string> {
+    this.ready();
+    const rows = await this.client.query<EventDocument>(
+      this.containers.events,
+      "SELECT TOP 1 c.sortableUniqueId FROM c WHERE c.serviceId = @serviceId AND IS_DEFINED(c.sortableUniqueId) ORDER BY c.sortableUniqueId DESC",
+      [{ name: "@serviceId", value: serviceId }],
+    );
+    return rows.reduce((head, row) => {
+      const suid = typeof row.document.sortableUniqueId === "string" ? row.document.sortableUniqueId : "";
+      return suid.length > 0 && (head === "" || compareCosmosSuid(suid, head) > 0) ? suid : head;
+    }, "");
+  }
+
   async currentLagBound(serviceId: string, nowMs?: number): Promise<number> {
     this.ready();
     const row = await this.client.read<LagDocument>(this.containers.lagEstimates, serviceId, serviceId);
@@ -932,6 +961,7 @@ export class CosmosEventStore implements EventStore, DetectorStore, ProjectionSt
       if (settled.attemptId !== message.attemptId || settled.suid !== message.suid) {
         throw new Error(`EventId ${message.eventId} has contradictory pending-arrival identity`);
       }
+      await discardSettledPending(this.client, this.containers.pendingArrivals, message.serviceId, message.eventId);
       return settled;
     }
     const id = safeId(message.eventId);
@@ -987,11 +1017,51 @@ export class CosmosEventStore implements EventStore, DetectorStore, ProjectionSt
       serviceId === undefined ? [] : [{ name: "@serviceId", value: serviceId }],
       serviceId,
     );
-    return rows
-      .filter((row) => row.document.kind === undefined || row.document.kind === "pending")
-      .map((row) => pendingFrom(row.document))
-      .sort((left, right) =>
-        binaryCompare(left.serviceId, right.serviceId) || binaryCompare(left.eventId, right.eventId));
+    const pendingRows = rows
+      .filter((row) => row.document.kind === undefined || row.document.kind === "pending");
+    const settledQuery = serviceId === undefined
+      ? "SELECT * FROM c WHERE c.kind = \"settled\""
+      : "SELECT * FROM c WHERE c.serviceId = @serviceId AND c.kind = \"settled\"";
+    const settledRows = await this.client.query<PendingDocument>(
+      this.containers.pendingArrivals,
+      settledQuery,
+      serviceId === undefined ? [] : [{ name: "@serviceId", value: serviceId }],
+      serviceId,
+    );
+    const settledKeys = new Set(
+      settledRows
+        .filter((row) => row.document.kind === "settled")
+        .map((row) => `${row.document.serviceId}:${row.document.eventId}`),
+    );
+    const visible: PendingArrivalRecord[] = [];
+    for (const row of pendingRows) {
+      const pending = pendingFrom(row.document);
+      if (settledKeys.has(`${pending.serviceId}:${pending.eventId}`)) {
+        await discardSettledPending(this.client, this.containers.pendingArrivals, pending.serviceId, pending.eventId);
+        continue;
+      }
+      visible.push(pending);
+    }
+    return visible.sort((left, right) =>
+      binaryCompare(left.serviceId, right.serviceId) || binaryCompare(left.eventId, right.eventId));
+  }
+
+  async readPending(serviceId: string, eventId: string): Promise<PendingArrivalRecord | undefined> {
+    this.ready();
+    const settled = await settledPending(this.client, this.containers.pendingArrivals, serviceId, eventId);
+    if (settled !== undefined) {
+      await discardSettledPending(this.client, this.containers.pendingArrivals, serviceId, eventId);
+      return undefined;
+    }
+    const existing = await this.client.read<PendingDocument>(
+      this.containers.pendingArrivals,
+      safeId(eventId),
+      serviceId,
+    );
+    if (existing === undefined || existing.document.kind === "settled") {
+      return undefined;
+    }
+    return pendingFrom(existing.document);
   }
 
   async deletePending(serviceId: string, eventId: string): Promise<void> {

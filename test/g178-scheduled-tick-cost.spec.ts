@@ -11,6 +11,13 @@ import { pollLiveProjections } from "../packages/dcb-runtime/src/projection/Live
 import { ProjectionRuntime } from "../packages/dcb-runtime/src/projection/ProjectionRuntime";
 import { ProjectorRegistry, type ProjectionEvent, type TagStateProjector } from "../packages/dcb-runtime/src/projection/ProjectorRegistry";
 import { PostgresEventStore } from "../packages/dcb-runtime/src/store/PostgresEventStore";
+import {
+  CosmosClientError,
+  CosmosEventStore,
+  DEFAULT_COSMOS_CONTAINERS,
+  type CosmosDocumentClient,
+  type CosmosDocumentRecord,
+} from "../packages/dcb-runtime/src/store/CosmosEventStore";
 import type {
   InconsistencyFinding,
   PendingArrivalRecord,
@@ -52,6 +59,7 @@ function memoryStore(input: {
   findings: InconsistencyFinding[];
   failLate: boolean;
   hasFindingCalls: number;
+  listPendingCalls: number;
 } {
   const events = input.events ?? [];
   const tags = input.tags ?? [];
@@ -69,11 +77,13 @@ function memoryStore(input: {
     findings,
     failLate: false,
     hasFindingCalls: 0,
+    listPendingCalls: 0,
     initialize: async () => undefined,
     readAllEvents: async (_serviceId: string, since: string) => {
       suffixReads.push(since);
       return events.filter((event) => event.suid > since);
     },
+    readServiceHeadSuid: async () => events.reduce((head, event) => (event.suid > head ? event.suid : head), ""),
     currentLagBound: async () => 0,
     listProjectionTags: async () => tags,
     readProjectionCheckpoint: async (_serviceId: string, projectionId: string) => checkpoints.get(projectionId),
@@ -125,9 +135,21 @@ function memoryStore(input: {
       pendingRows.set(key, next);
       return next;
     },
-    listPending: async (serviceId?: string) => [...pendingRows.values()]
-      .filter((row) => serviceId === undefined || row.serviceId === serviceId)
-      .sort((left, right) => left.eventId.localeCompare(right.eventId)),
+    listPending: async (serviceId?: string) => {
+      store.listPendingCalls += 1;
+      return [...pendingRows.values()]
+        .filter((row) => serviceId === undefined || row.serviceId === serviceId)
+        .filter((row) => !settled.has(`${row.serviceId}:${row.eventId}`))
+        .sort((left, right) => left.eventId.localeCompare(right.eventId));
+    },
+    readPending: async (serviceId: string, eventId: string) => {
+      const key = `${serviceId}:${eventId}`;
+      if (settled.has(key)) {
+        pendingRows.delete(key);
+        return undefined;
+      }
+      return pendingRows.get(key);
+    },
     deletePending: async (serviceId: string, eventId: string) => {
       const key = `${serviceId}:${eventId}`;
       const row = pendingRows.get(key);
@@ -192,6 +214,77 @@ function database(): D1Database {
   const binding = (env as unknown as { D1?: D1Database }).D1;
   if (binding === undefined) throw new Error("D1 binding is required");
   return binding;
+}
+
+type JsonObject = Record<string, unknown>;
+
+class G178CosmosMemoryClient implements CosmosDocumentClient {
+  private readonly rows = new Map<string, { document: JsonObject; etag: string }>();
+  private etag = 0;
+  failNextPendingDelete = false;
+
+  async initialize(): Promise<void> {}
+
+  private key(container: string, partitionKey: string, id: string): string {
+    return `${container}\u0000${partitionKey}\u0000${id}`;
+  }
+
+  async read<T extends JsonObject>(container: string, id: string, partitionKey: string): Promise<CosmosDocumentRecord<T> | undefined> {
+    const row = this.rows.get(this.key(container, partitionKey, id));
+    return row === undefined ? undefined : { document: JSON.parse(JSON.stringify(row.document)) as T, etag: row.etag };
+  }
+
+  async create<T extends JsonObject>(container: string, document: T, partitionKey: string): Promise<CosmosDocumentRecord<T>> {
+    const key = this.key(container, partitionKey, String(document.id));
+    if (this.rows.has(key)) throw new CosmosClientError(409, "duplicate document");
+    const row = { document: JSON.parse(JSON.stringify(document)) as JsonObject, etag: `W/"${++this.etag}"` };
+    this.rows.set(key, row);
+    return { document: JSON.parse(JSON.stringify(row.document)) as T, etag: row.etag };
+  }
+
+  async replace<T extends JsonObject>(container: string, document: T, partitionKey: string, etag?: string): Promise<boolean> {
+    const key = this.key(container, partitionKey, String(document.id));
+    const current = this.rows.get(key);
+    if (current === undefined || (etag !== undefined && current.etag !== etag)) return false;
+    this.rows.set(key, { document: JSON.parse(JSON.stringify(document)) as JsonObject, etag: `W/"${++this.etag}"` });
+    return true;
+  }
+
+  async delete(container: string, id: string, partitionKey: string): Promise<boolean> {
+    if (this.failNextPendingDelete && container === DEFAULT_COSMOS_CONTAINERS.pendingArrivals && !id.includes("settled")) {
+      this.failNextPendingDelete = false;
+      throw new Error("injected Cosmos pending delete failure");
+    }
+    return this.rows.delete(this.key(container, partitionKey, id));
+  }
+
+  async query<T extends JsonObject>(
+    container: string,
+    query: string,
+    parameters: readonly { name: string; value: unknown }[],
+    partitionKey?: string,
+  ): Promise<CosmosDocumentRecord<T>[]> {
+    const serviceId = parameters.find((parameter) => parameter.name === "@serviceId")?.value;
+    const rows: CosmosDocumentRecord<T>[] = [];
+    for (const [key, row] of this.rows) {
+      if (!key.startsWith(`${container}\u0000`)) continue;
+      if (query.includes("IS_DEFINED(c.sortableUniqueId)") && typeof row.document.sortableUniqueId !== "string") continue;
+      if (partitionKey !== undefined && row.document.serviceId !== partitionKey) continue;
+      if (serviceId !== undefined && row.document.serviceId !== serviceId) continue;
+      if (query.includes("c.kind = \"settled\"") && row.document.kind !== "settled") continue;
+      if (query.includes("c.kind = \"pending\"") && row.document.kind === "settled") continue;
+      rows.push({ document: JSON.parse(JSON.stringify(row.document)) as T, etag: row.etag });
+    }
+    if (query.includes("ORDER BY c.sortableUniqueId DESC")) {
+      rows.sort((left, right) => String(right.document.sortableUniqueId).localeCompare(String(left.document.sortableUniqueId)));
+    }
+    if (query.includes("SELECT TOP 1")) return rows.slice(0, 1);
+    return rows;
+  }
+
+  peek(container: string, partitionKey: string, id: string): JsonObject | undefined {
+    return this.rows.get(this.key(container, partitionKey, id))?.document;
+  }
 }
 
 describe("SDT-G178 scheduled tick cost", () => {
@@ -798,5 +891,159 @@ describe("SDT-G178 scheduled tick cost", () => {
     })));
     const third = await runtime.pollRegistered("svc", Date.now());
     expect(third[0]?.advancedSourceEvents).toBe(1);
+  });
+
+  it("keeps advancing later jobs when blocked ticks alternate with continuous arrivals", async () => {
+    const tags = ["room:a", "room:b", "room:c", "room:d", "room:e", "room:f", "room:g", "room:h"];
+    const events: StoredEvent[] = tags.map((tag, index) => g32StoredEvent(g32Message({
+      serviceId: "svc",
+      tag,
+      eventId: g32EventId(`fair-${index}`),
+      suid: g32Suid(`fair-${index + 1}`),
+      eventTags: [tag],
+    })));
+    const store = memoryStore({ events, tags });
+    const advanced = new Set<string>();
+    for (let tick = 0; tick < 8; tick += 1) {
+      for (const [index, tag] of tags.entries()) {
+        events.push(g32StoredEvent(g32Message({
+          serviceId: "svc",
+          tag,
+          eventId: g32EventId(`fair-${tick}-${index}-more`),
+          suid: g32Suid(`fair-${100 + tick * 10 + index}`),
+          eventTags: [tag],
+        })));
+      }
+      const results = await pollLiveProjections({}, {
+        store,
+        serviceId: "svc",
+        registry,
+        clock: { now: () => Date.now() },
+        jobBudget: 4,
+        maximumSuid: tick % 2 === 1 ? null : undefined,
+      });
+      if (tick % 2 === 0) {
+        for (const result of results) advanced.add(result.tag);
+      } else {
+        expect(results.every((result) => result.advancedSourceEvents === 0)).toBe(true);
+      }
+    }
+    expect([...advanced].sort()).toEqual(tags);
+  });
+
+  it("does not hydrate historical events to discover a caught-up service head", async () => {
+    const events = Array.from({ length: 40 }, (_, index) => g32StoredEvent(g32Message({
+      serviceId: "svc",
+      tag: "room:a",
+      eventId: g32EventId(`head-${index}`),
+      suid: g32Suid(`head-${index + 1}`),
+      eventTags: ["room:a"],
+    })));
+    const store = memoryStore({ events, tags: ["room:a"] });
+    await pollLiveProjections({}, {
+      store,
+      serviceId: "svc",
+      registry,
+      clock: { now: () => Date.now() },
+    });
+    store.suffixReads.length = 0;
+    const caughtUp = await pollLiveProjections({}, {
+      store,
+      serviceId: "svc",
+      registry,
+      clock: { now: () => Date.now() },
+      jobBudget: 4,
+    });
+    expect(caughtUp).toHaveLength(0);
+    expect(store.suffixReads).toEqual([]);
+
+    const queries: string[] = [];
+    const raw = database();
+    const wrapped = {
+      prepare(sql: string) {
+        queries.push(sql);
+        return raw.prepare(sql);
+      },
+      batch: raw.batch.bind(raw),
+      exec: raw.exec.bind(raw),
+    } as unknown as D1Database;
+    const d1 = new D1EventStore(wrapped);
+    await d1.initialize();
+    const serviceId = `g178-head-${crypto.randomUUID()}`;
+    for (let index = 0; index < 12; index += 1) {
+      await d1.recordDelivery(withG44FixtureFacts(g32Message({
+        serviceId,
+        tag: "room:a",
+        eventId: g32EventId(`${serviceId}-${index}`),
+        suid: g32Suid(`${serviceId}-${index + 1}`),
+        eventTags: ["room:a"],
+        allocatorLineageId: "g178-lineage",
+      })), 2_000 + index);
+    }
+    await pollLiveProjections({}, {
+      store: d1,
+      serviceId,
+      registry,
+      clock: { now: () => Date.now() },
+    });
+    queries.length = 0;
+    await pollLiveProjections({}, {
+      store: d1,
+      serviceId,
+      registry,
+      clock: { now: () => Date.now() },
+      jobBudget: 4,
+    });
+    expect(await d1.readServiceHeadSuid(serviceId)).toBe(g32Suid(`${serviceId}-12`));
+    expect(queries.some((sql) => sql.includes("serialized_dcb_event_arrivals"))).toBe(false);
+    expect(queries.some((sql) => sql.includes("Payload") || sql.includes("dcb_event_ops"))).toBe(false);
+  });
+
+  it("revalidates stabilize races with keyed pending reads on a large backlog", async () => {
+    const pendingRows = Array.from({ length: 1_000 }, (_, index) =>
+      pending("svc", `backlog-${String(index).padStart(4, "0")}`, ["room:a"], ["room:a", "room:b"]));
+    const store = memoryStore({ pending: pendingRows });
+    const detector = new InconsistencyDetector(store, { isExcludedAudited: async () => false });
+    store.listPendingCalls = 0;
+    await detector.stabilize({ now: () => 1_000 + MIN_STABILITY_HORIZON_MS }, "svc", { pendingBudget: 32 });
+    expect(store.listPendingCalls).toBeLessThanOrEqual(2);
+    expect(store.findings.filter((finding) => finding.classification === "MISSING_STABLE")).toHaveLength(32);
+  });
+
+  it("treats a Cosmos settlement marker as authoritative after interrupted cleanup", async () => {
+    const client = new G178CosmosMemoryClient();
+    const store = new CosmosEventStore({ client });
+    await store.initialize();
+    const serviceId = "cosmos-settle";
+    const eventId = g32EventId("cosmos-settle");
+    const first = g32Message({
+      serviceId,
+      tag: "room:a",
+      eventId,
+      suid: g32Suid("cosmos-settle"),
+      eventTags: ["room:a", "room:b"],
+    });
+    const detector = new InconsistencyDetector(store, { isExcludedAudited: async () => false });
+    await detector.observe(first, 1_000, 0);
+    await detector.observe({ ...first, tag: "room:b" }, 1_100, 0);
+    let raced = false;
+    const originalRead = client.read.bind(client);
+    client.read = (async (container, id, partitionKey) => {
+      const row = await originalRead(container, id, partitionKey);
+      if (!raced && container === DEFAULT_COSMOS_CONTAINERS.pendingArrivals && id.startsWith("settled~") && row === undefined) {
+        raced = true;
+        await detector.stabilize({ now: () => 1_200 }, serviceId);
+        client.failNextPendingDelete = true;
+      }
+      return row;
+    }) as CosmosDocumentClient["read"];
+    await expect(store.upsertPending(first, 50_000, MIN_STABILITY_HORIZON_MS)).rejects.toThrow(/pending delete failure|cleanup did not converge/);
+    expect(await store.listPending(serviceId)).toEqual([]);
+    await store.upsertPending(first, 50_100, MIN_STABILITY_HORIZON_MS);
+    expect(await store.listPending(serviceId)).toEqual([]);
+    expect(client.peek(DEFAULT_COSMOS_CONTAINERS.pendingArrivals, serviceId, eventId)).toBeUndefined();
+    await detector.stabilize({ now: () => 50_100 + MIN_STABILITY_HORIZON_MS }, serviceId);
+    expect((await store.listFindings(serviceId, eventId))
+      .filter((finding) => finding.classification === "MISSING_STABLE")).toEqual([]);
   });
 });

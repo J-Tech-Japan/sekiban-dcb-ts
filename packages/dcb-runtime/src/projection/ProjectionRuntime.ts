@@ -578,7 +578,7 @@ export class ProjectionRuntime {
     const offset = start < 0 ? 0 : start;
     const rotated = [...ordered.slice(offset), ...ordered.slice(0, offset)];
     const frontier = maximumSuid === undefined
-      ? (await store.readAllEvents(serviceId, "")).at(-1)?.suid ?? ""
+      ? await readServiceHeadSuid(store, serviceId)
       : maximumSuid;
     const selected: Array<{ readonly tag: string; readonly projector: string }> = [];
     for (const job of rotated) {
@@ -594,11 +594,20 @@ export class ProjectionRuntime {
       selected.push(job);
     }
     const last = selected[selected.length - 1];
-    if (last !== undefined) {
+    // Observation-only polls (`maximumSuid === null`) must not consume the
+    // advancement cursor, or blocked ticks can starve later jobs forever.
+    if (last !== undefined && maximumSuid !== null) {
       await store.writeLiveProjectionPollCursor?.(serviceId, last);
     }
     return selected;
   }
+}
+
+async function readServiceHeadSuid(store: ProjectionStore, serviceId: string): Promise<string> {
+  if (store.readServiceHeadSuid !== undefined) {
+    return store.readServiceHeadSuid(serviceId);
+  }
+  return (await store.readAllEvents(serviceId, "")).at(-1)?.suid ?? "";
 }
 
 function tagStateIdentityForPolledTag(

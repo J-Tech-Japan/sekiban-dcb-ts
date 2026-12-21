@@ -704,6 +704,18 @@ export class PostgresEventStore implements EventStore, DetectorStore, Projection
     return this.eventsFromRows(serviceId, rows);
   }
 
+  async readServiceHeadSuid(serviceId: string): Promise<string> {
+    const rows = await this.query(
+      `SELECT "SortableUniqueId" AS suid FROM dcb_events
+        WHERE "ServiceId" = $1
+        ORDER BY "SortableUniqueId" DESC
+        LIMIT 1`,
+      [serviceId],
+    );
+    const suid = rows[0]?.suid;
+    return typeof suid === "string" ? suid : "";
+  }
+
   async currentLagBound(serviceId: string, nowMs?: number): Promise<number> {
     const rows = await this.query(
       `SELECT estimate_ms, observed_at
@@ -943,18 +955,38 @@ export class PostgresEventStore implements EventStore, DetectorStore, Projection
   async listPending(serviceId?: string): Promise<PendingArrivalRecord[]> {
     const rows = serviceId === undefined
       ? await this.query(
-        `SELECT service_id, event_id, attempt_id, suid, expected_paths, observed_paths, first_observed_at, lag_bound_ms
-           FROM serialized_dcb_pending_arrivals
-          ORDER BY service_id ASC, event_id ASC`,
+        `SELECT pending.service_id, pending.event_id, pending.attempt_id, pending.suid, pending.expected_paths, pending.observed_paths, pending.first_observed_at, pending.lag_bound_ms
+           FROM serialized_dcb_pending_arrivals AS pending
+          WHERE NOT EXISTS (
+            SELECT 1 FROM serialized_dcb_pending_settlements AS settled
+             WHERE settled.service_id = pending.service_id AND settled.event_id = pending.event_id
+          )
+          ORDER BY pending.service_id ASC, pending.event_id ASC`,
       )
       : await this.query(
-        `SELECT service_id, event_id, attempt_id, suid, expected_paths, observed_paths, first_observed_at, lag_bound_ms
-           FROM serialized_dcb_pending_arrivals
-          WHERE service_id = $1
-          ORDER BY event_id ASC`,
+        `SELECT pending.service_id, pending.event_id, pending.attempt_id, pending.suid, pending.expected_paths, pending.observed_paths, pending.first_observed_at, pending.lag_bound_ms
+           FROM serialized_dcb_pending_arrivals AS pending
+          WHERE pending.service_id = $1
+            AND NOT EXISTS (
+              SELECT 1 FROM serialized_dcb_pending_settlements AS settled
+               WHERE settled.service_id = pending.service_id AND settled.event_id = pending.event_id
+            )
+          ORDER BY pending.event_id ASC`,
         [serviceId],
       );
     return rows.map(pendingFrom);
+  }
+
+  async readPending(serviceId: string, eventId: string): Promise<PendingArrivalRecord | undefined> {
+    const settled = await this.settledById(serviceId, eventId);
+    if (settled !== undefined) {
+      await this.query(
+        `DELETE FROM serialized_dcb_pending_arrivals WHERE service_id = $1 AND event_id = $2`,
+        [serviceId, eventId],
+      );
+      return undefined;
+    }
+    return this.pendingById(serviceId, eventId);
   }
 
   async deletePending(serviceId: string, eventId: string): Promise<void> {

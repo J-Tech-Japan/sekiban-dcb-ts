@@ -856,6 +856,17 @@ export class D1EventStore implements EventStore, DetectorStore, ProjectionStore,
     return this.eventsFromRows(serviceId, rows);
   }
 
+  async readServiceHeadSuid(serviceId: string): Promise<string> {
+    this.ready();
+    const row = await this.database.prepare(
+      `SELECT "SortableUniqueId" AS suid FROM dcb_events
+        WHERE "ServiceId" = ?
+        ORDER BY "SortableUniqueId" COLLATE BINARY DESC
+        LIMIT 1`,
+    ).bind(serviceId).first<{ suid: string }>();
+    return row?.suid ?? "";
+  }
+
   /**
    * G69 strict-order detector: find an event admitted after a projection
    * checkpoint whose opaque SUID is lower than that checkpoint. A replay of
@@ -1280,17 +1291,37 @@ export class D1EventStore implements EventStore, DetectorStore, ProjectionStore,
     const rows = serviceId === undefined
       ? await this.rows(
         `SELECT service_id, event_id, attempt_id, suid, expected_paths, observed_paths, first_observed_at, lag_bound_ms
-           FROM serialized_dcb_pending_arrivals
+           FROM serialized_dcb_pending_arrivals AS pending
+          WHERE NOT EXISTS (
+            SELECT 1 FROM serialized_dcb_pending_settlements AS settled
+             WHERE settled.service_id = pending.service_id AND settled.event_id = pending.event_id
+          )
           ORDER BY service_id COLLATE BINARY ASC, event_id COLLATE BINARY ASC`,
       )
       : await this.rows(
         `SELECT service_id, event_id, attempt_id, suid, expected_paths, observed_paths, first_observed_at, lag_bound_ms
-           FROM serialized_dcb_pending_arrivals
+           FROM serialized_dcb_pending_arrivals AS pending
           WHERE service_id = ?
+            AND NOT EXISTS (
+              SELECT 1 FROM serialized_dcb_pending_settlements AS settled
+               WHERE settled.service_id = pending.service_id AND settled.event_id = pending.event_id
+            )
           ORDER BY event_id COLLATE BINARY ASC`,
         serviceId,
       );
     return rows.map(pendingFrom);
+  }
+
+  async readPending(serviceId: string, eventId: string): Promise<PendingArrivalRecord | undefined> {
+    this.ready();
+    const settled = await this.settledById(serviceId, eventId);
+    if (settled !== undefined) {
+      await this.database.prepare(
+        `DELETE FROM serialized_dcb_pending_arrivals WHERE service_id = ? AND event_id = ?`,
+      ).bind(serviceId, eventId).run();
+      return undefined;
+    }
+    return this.pendingById(serviceId, eventId);
   }
 
   async deletePending(serviceId: string, eventId: string): Promise<void> {
