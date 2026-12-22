@@ -63,9 +63,9 @@ the shared core does not reconcile declared files with live Cloudflare state.
 The `0.1.4` creator publishes the keyed room tag-state read, which returns
 `lastSortedUniqueId`.
 
-The `@sekiban/create-dcb` `0.2.4` release candidate generates a project that
+The `@sekiban/create-dcb` `0.2.5` release candidate generates a project that
 pins `@sekiban/dcb-core`, `@sekiban/dcb-domain`, `@sekiban/dcb-client`, and
-`@sekiban/dcb-runtime` at `0.3.4` and `@sekiban/dcb-cloudflare` at `^0.2.4`.
+`@sekiban/dcb-runtime` at `0.3.5` and `@sekiban/dcb-cloudflare` at `^0.2.5`.
 Those versions are release candidates until the separate maintainer publish.
 
 The generated project includes `cosmos.experimental.json` as an experimental,

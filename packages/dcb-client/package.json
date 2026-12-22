@@ -1,6 +1,6 @@
 {
   "name": "@sekiban/dcb-client",
-  "version": "0.3.4",
+  "version": "0.3.5",
   "private": false,
   "description": "Typed Serialized DCB V1 client and claim-ledger executor.",
   "license": "Elastic-2.0",
@@ -41,8 +41,8 @@
     "provenance": true
   },
   "dependencies": {
-    "@sekiban/dcb-core": "0.3.4",
-    "@sekiban/dcb-domain": "0.3.4"
+    "@sekiban/dcb-core": "0.3.5",
+    "@sekiban/dcb-domain": "0.3.5"
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json && esbuild src/index.ts --bundle --format=esm --platform=neutral --outfile=dist/index.js",
