@@ -11,11 +11,11 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@sekiban/dcb-client": "0.3.4",
-    "@sekiban/dcb-core": "0.3.4",
-    "@sekiban/dcb-domain": "0.3.4",
-    "@sekiban/dcb-runtime": "0.3.4",
-    "@sekiban/dcb-cloudflare": "^0.2.4",
+    "@sekiban/dcb-client": "0.3.5",
+    "@sekiban/dcb-core": "0.3.5",
+    "@sekiban/dcb-domain": "0.3.5",
+    "@sekiban/dcb-runtime": "0.3.5",
+    "@sekiban/dcb-cloudflare": "^0.2.5",
     "wrangler": "4.125.0"
   },
   "devDependencies": {

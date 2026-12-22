@@ -68,7 +68,7 @@ handler text, or causes:
 - 503 `projection_unavailable` — The mapped query projection is unavailable
 
 `@sekiban/dcb-client` provides the typed `query` and `listQuery` overloads.
-Runtime `0.3.4` is the current matched release candidate. It becomes available from npm after the separate maintainer publish. Matched `0.3.3` remains on npm until then.
+Runtime `0.3.5` is the current matched release candidate. It becomes available from npm after the separate maintainer publish. Matched `0.3.4` remains on npm until then.
 
 ## Configured bearer checks
 

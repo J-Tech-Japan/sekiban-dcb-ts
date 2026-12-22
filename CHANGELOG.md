@@ -2,7 +2,27 @@
 
 ## Unreleased
 
-### @sekiban/dcb-runtime
+## @sekiban/dcb-domain 0.3.5 (matched release)
+
+Matched `@sekiban/dcb-{core,domain,client,runtime}@0.3.5` with helper/creator
+`0.2.5` (release candidates until the separate maintainer publish).
+
+### @sekiban/dcb-core 0.3.5
+
+- Matched-set republish with no intended public API change.
+
+### @sekiban/dcb-domain 0.3.5
+
+- Matched-set republish with no intended public API change. Pins
+  `@sekiban/dcb-core` to the exact matched `0.3.5` release.
+
+### @sekiban/dcb-client 0.3.5
+
+- Matched-set republish with no intended public API change. Pins
+  `@sekiban/dcb-core` and `@sekiban/dcb-domain` to the exact matched `0.3.5`
+  release.
+
+### @sekiban/dcb-runtime 0.3.5
 
 - Default-bound `scheduled()` live-projection poll to 4 behind jobs and
   stabilize to 32 incomplete pending rows, with durable round-robin resume.
@@ -11,6 +31,16 @@
   after late resolution. Residual request cost remains; this is not a
   1,000-request SLA (#381 / SDT-G178). Apply
   `0025_scheduled_tick_cursors.sql` before upgrading.
+
+### @sekiban/dcb-cloudflare 0.2.5
+
+- Helper republish pinning `@sekiban/dcb-runtime` to the exact matched `0.3.5`
+  release.
+
+### @sekiban/create-dcb 0.2.5
+
+- Creator republish. Generated project pins the matched `0.3.5` set and permits
+  `@sekiban/dcb-cloudflare` from `^0.2.5`.
 
 ## @sekiban/dcb-domain 0.3.4 (matched release)
 
